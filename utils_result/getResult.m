@@ -173,7 +173,7 @@ end
 
 function [F, T] = multiLinInterp(f, t, timemax)
 N = size(f, 1); 
-stepsize = 0.1;
+stepsize = 0.001;   % do timestep adjustment 
 T = 0:stepsize:timemax;
 F = nan(N, length(T)); 
 

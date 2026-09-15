@@ -1,4 +1,4 @@
-function [e_mean e_all] = computeE(Us,Vs,Ws,Uref,Vref,Wref)
+function [e_mean,e_all] = computeE(Us,Vs,Ws,Uref,Vref,Wref)
 % Compute factor fitting error between A and A_ref
 % This code only work order 3 tensor 
 % === INPUTS ==============================================================

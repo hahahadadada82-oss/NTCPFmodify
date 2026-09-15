@@ -30,7 +30,7 @@ function V = nnlsHALSupdt_jec(UtU,UtM,V,maxiter)
     % N. Gillis and F. Glineur, Accelerated Multiplicative Updates and 
     % Hierarchical ALS Algorithms for Nonnegative Matrix Factorization, 
     % Neural Computation 24 (4): 1085-1105, 2012.
-    if nargin <= 3  maxiter = 500; end % default 500 iterations
+    if nargin <= 3  maxiter = 1000; end % default 500 iterations
     
     r = size(UtU,1); 
     
@@ -44,7 +44,7 @@ function V = nnlsHALSupdt_jec(UtU,UtM,V,maxiter)
     % Stopping condition depending on evolution of the iterate V : 
     % Stop if ||V^{k}-V^{k+1}||_F <= delta * ||V^{0}-V^{1}||_F 
     % where V^{k} is the kth iterate. 
-    delta = 0.1; % inner loop stopping criterion for A-HALS
+    delta = 0.01; % inner loop stopping criterion for A-HALS. 
     eps0  = 0; 
     i     = 1; % iteration counter
     eps   = 1; 

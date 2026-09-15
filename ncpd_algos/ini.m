@@ -11,7 +11,7 @@ end
 if isfield(opt,'epsilon') 
     epsilon = opt.epsilon;
 else
-    epsilon = 10^-6; % default 10^-6
+    epsilon = 10^-6; % default 10^-8
 end
 
 % max run time (in sec)
@@ -25,32 +25,32 @@ end
 if isfield(opt,'itermax') 
     itermax = opt.itermax;
 else
-    itermax = 1500; % default 1000
+    itermax = 1000; % default 1000
 end
 
 % max num iteration of inner loop on each block
 if isfield(opt,'inneritermax') 
     inneritermax = opt.inneritermax;
 else
-    inneritermax = 50; % default 50
+    inneritermax = 200; % default 50
 end
 
 if isfield(opt,'stepmethod') 
     stepmethod = opt.stepmethod;
 else
-    stepmethod = 'fromBB'; 
+    stepmethod = 'HFB'; 
 end
 
 if isfield(opt,'modify') 
     modify = opt.modify;
 else
-    modify = 'n'; 
+    modify = 'N'; 
 end
 
 if isfield(opt,'projchoose') 
     projchoose = opt.projchoose;
 else
-    projchoose = 'before'; 
+    projchoose = 'BF'; 
 end
 
 % Store intermediate U,V,W

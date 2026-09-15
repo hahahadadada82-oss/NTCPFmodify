@@ -1,30 +1,25 @@
-function [Zdprime,Z,U] = test_CreateTensor_diff(dims,collinearity,R,l1,l2,l)
+function [Zdprime,Z,U] = test_CreateTensor_sparse(dims,R,sparsity,l1,l2)
 % generate the random original tensor
 % Input:
 % dims          : dimensions of the orginal tensor
-% collinearity  : required collinearity
-% R             : required CP rank
+% R             : rank
 % l1            : coefficient of homoscedastic noise
 % l2            : coefficient of heteroscedastic noise
+% sparsity      : the zero ratio
 %------------------------------------------------
 % Output:
 % Zprime        : the tensor generated without noise
 % Z             : the tensor generated with noise
 % U             : the real factor matrices
-rng(l)
-% First generate K
-K = collinearity*ones(R,R)+(1-collinearity)*eye(R);
-% Get C as the Cholesky factor of K
-C = chol(K);
 U = cell(3,1);
 %rng(par)
 for n=1:3
-% Cenerate a random matrix
-M = randn(dims(n),R);
-M=max(M,0);
-% Ortho-normalize the columns of M, gives Q
-[Q,~] = qr(M,0); 
-U{n} = Q*C;
+    % Cenerate a random matrix
+    M = rand(dims(n), R);
+    zero_mask = rand(dims(n), R) < (1-sparsity);
+    M(zero_mask) = 0;
+    M = max(M * 10,0); 
+    U{n} = M;
 end
 Z = ktensor(U); 
 Zfull = full(Z);

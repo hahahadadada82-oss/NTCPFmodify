@@ -1,4 +1,4 @@
-function [U,V,W,out] = HalpernBCD(Y,r,opt)
+function [check_record,U,V,W,out] = HalpernBCD(Y,r,check, opt)
 % Computes order-3 NCPD via BCD with various halpern settings with AHALS
 % === Inputs ==============================================================
 % Y, r           : order-3 data tensor and factorization rank
@@ -40,7 +40,7 @@ W0=max(W_old,0);
 U_oldproj=U0;
 V_oldproj=V0;
 W_oldproj=W0;
-
+check_record = [];
 %% Algorithm initialization
  % get norm_squared and mode-1,2,3 unfolding of Y, and Tucker info 
  [normY2,Y_mode,isTucker,G_mode,Gvec] = dim_norm_mode(Y);
@@ -59,7 +59,7 @@ t_now = t0;
 
 %% Main Loop
 i = 1; % iteration counter for the main loop
-inner_delta = 1e-2; % inner loop early stopping critetion
+inner_delta = 1e-5; % inner loop early stopping critetion
 while i <= itermax && t_now < timemax
     %{
     % Notations for understanding : -- Normal version --
@@ -83,6 +83,7 @@ while i <= itermax && t_now < timemax
     % f(W) = 0.5||Y||_F^2 + 0.5|| W * (U*V) ||_F^2 - < CG_3 kr(A'U,B'V), W>
     %      = 0.5||Y||_F^2 + 0.5<QwW, W> - <Pw,C'W>
     %}
+    flag = 0;
     %% *** On U ***
      % Compute parameters for update
      Qu = (V_oldproj'*V_oldproj).*(W_oldproj'*W_oldproj);
@@ -91,13 +92,45 @@ while i <= itermax && t_now < timemax
      elseif isTucker == 1
         Pu = Y{1}*(G_mode{1}*kr(Y{2}'*V_oldproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
      end
-     U_new = BCD_blkUpdt( U_oldproj, Qu, Pu, inneritermax, inner_delta, algoName );
+     U_new = BCD_blkUpdt( U_oldproj, Qu, Pu, inneritermax);
      % Calculate Halpern step
      [beta,U_newproj]=halpernstep(i,U0,U_old,U_oldproj,U_new,stepmethod,modify,projchoose);
      % Do modification
      U = (1-beta)*U_newproj + beta*U0; 
      U_newproj = max(0,U);  
-    %% *** On V ***
+
+     % 决定U是否回溯
+     if check == 1  % 需要做点的检查
+        % Compute parameters for update
+         Qv_uproj = (U_newproj'*U_newproj).*(W_oldproj'*W_oldproj); 
+         if isTucker == 0
+            Pv_uproj = Y_mode{2}*kr(U_newproj,W_oldproj); % 1 full size MTTKRP, costly
+         elseif isTucker == 1
+            Pv_uproj = Y{2}*(G_mode{2}*kr(Y{1}'*U_newproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         % Perform the block update
+         V_new_uproj = BCD_blkUpdt(V_oldproj, Qv_uproj, Pv_uproj, inneritermax);
+         
+         Qv_u = (U_new'*U_new).*(W_oldproj'*W_oldproj); 
+         if isTucker == 0
+            Pv_u = Y_mode{2}*kr(U_new,W_oldproj); % 1 full size MTTKRP, costly
+         elseif isTucker == 1
+            Pv_u = Y{2}*(G_mode{2}*kr(Y{1}'*U_new,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         % Perform the block update
+         V_new_u = BCD_blkUpdt(V_oldproj, Qv_u, Pv_u, inneritermax);
+        % Check if using the acceleration
+        f_ori = objfun(2,normY2,V_new_u,Pv_u,Qv_u);
+        f_acc = objfun(2, normY2, V_new_uproj,Pv_uproj,Qv_uproj);
+        if f_ori<f_acc
+            U_newproj = U_new;
+            flag = 1;
+        end
+        check_record=[check_record,flag]; 
+     end 
+
+     flag=0;
+     %% *** On V ***
      % Compute parameters for update
      Qv = (U_newproj'*U_newproj).*(W_oldproj'*W_oldproj); 
      if isTucker == 0
@@ -106,10 +139,41 @@ while i <= itermax && t_now < timemax
         Pv = Y{2}*(G_mode{2}*kr(Y{1}'*U_newproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
      end
      % Perform the block update
-     V_new = BCD_blkUpdt( V_oldproj, Qv, Pv, inneritermax, inner_delta, algoName );
+     V_new = BCD_blkUpdt( V_oldproj, Qv, Pv, inneritermax);
      [beta,V_newproj]=halpernstep(i,V0,V_old,V_oldproj,V_new,stepmethod,modify,projchoose);
      V = (1-beta)*V_newproj + beta*V0; 
-     V_newproj = max(0,V);  
+     V_newproj = max(0,V); 
+
+     % 决定V是否回溯
+     if check == 1  % 需要做点的检查
+        % Compute parameters for update
+         Qw_vproj = (U_newproj'*U_newproj).*(V_newproj'*V_newproj); 
+         if isTucker == 0
+            Pw_vproj = Y_mode{3}*kr(U_newproj,V_newproj); % 1 full size MTTKRP, costly
+         elseif isTucker == 1
+            Pv_uproj = Y{2}*(G_mode{2}*kr(Y{1}'*U_newproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         % Perform the block update
+         W_new_uproj = BCD_blkUpdt(W_oldproj, Qw_vproj, Pw_vproj, inneritermax);
+         Qw_v = (U_new'*U_new).*(U_newproj'*U_newproj).*(V_new'*V_new);
+         if isTucker == 0
+            Pw_v = Y_mode{3}*kr(U_newproj,V_new); % 1 full size MTTKRP, costly
+         elseif isTucker == 1
+            Pv_u = Y{2}*(G_mode{2}*kr(Y{1}'*U_new,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         % Perform the block update
+         W_new_v = BCD_blkUpdt(W_oldproj, Qw_v, Pw_v, inneritermax);
+        % Check if using the acceleration
+        f_ori = objfun(2,normY2,W_new_v,Pw_v,Qw_v);
+        f_acc = objfun(2, normY2, W_new_uproj,Pw_vproj,Qw_vproj);
+        if f_ori<f_acc
+            V_newproj = V_new;
+            flag = 1;
+        end
+        check_record=[check_record,flag]; 
+     end 
+
+     flag=0;
     %% *** On W ***
      % Compute parameters for update
      Qw = (U_newproj'*U_newproj).*(V_newproj'*V_newproj); 
@@ -118,11 +182,41 @@ while i <= itermax && t_now < timemax
      elseif isTucker == 1
        Pw = Y{3}*(G_mode{3}*kr(Y{1}'*U_newproj,Y{2}'*V_newproj)); % 1 smaller MTTKRP
      end
-     W_new = BCD_blkUpdt( W_oldproj, Qw, Pw, inneritermax, inner_delta, algoName ); 
+     W_new = BCD_blkUpdt( W_oldproj, Qw, Pw, inneritermax); 
      
      [beta,W_newproj]=halpernstep(i,W0,W_old,W_oldproj,W_new,stepmethod,modify,projchoose);
      W = (1-beta)*W_newproj + beta*W0; 
      W_newproj = max(0,W);  
+     
+     % 决定W是否回溯
+     if check == 1  % 需要做点的检查
+        % Compute parameters for update
+         Qu_wproj = (V_newproj'*V_newproj).*(W_newproj'*W_newproj);
+         if isTucker == 0
+            Pu_wproj = Y_mode{1}*kr(V_newproj,W_newproj); % 1 full size MTTKRP, costly 
+         elseif isTucker == 1
+            Pu = Y{1}*(G_mode{1}*kr(Y{2}'*V_oldproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         U_new_wproj = BCD_blkUpdt( U_oldproj, Qu_wproj, Pu_wproj, inneritermax);
+     
+         Qu_w = (V_newproj'*V_newproj).*(W_new'*W_new);
+         if isTucker == 0
+            Pu_w = Y_mode{1}*kr(V_newproj,W_new); % 1 full size MTTKRP, costly 
+         elseif isTucker == 1
+            Pu = Y{1}*(G_mode{1}*kr(Y{2}'*V_oldproj,Y{3}'*W_oldproj)); % 1 smaller MTTKRP
+         end
+         % Perform the block update
+         U_new_w = BCD_blkUpdt(U_oldproj, Qu_w, Pu_w, inneritermax);
+        % Check if using the acceleration
+        f_ori = objfun(2,normY2,U_new_w,Pu_w,Qu_w);
+        f_acc = objfun(2, normY2, U_new_wproj,Pu_wproj,Qu_wproj);
+        if f_ori<f_acc
+            W_newproj = W_new;
+            flag = 1;
+        end
+        check_record=[check_record,flag]; 
+     end 
+
     %% Error computations
     if isTucker == 0
      f_hat(i)    = objfun(2,normY2,W_newproj,Pw,Qw); % f_hat, time included
@@ -137,7 +231,7 @@ while i <= itermax && t_now < timemax
     a3=norm(W_newproj-W_oldproj,'fro')/norm(W_newproj,'fro');
     
     %% stopping criteria
-    if i>1&&max([abs(f(end)-f(end-1))/f(end),a1,a2,a3])<epsilon&&t_now>0.08 %可以重新设定为一个参数
+    if i>1&&max([abs(f(end)-f(end-1))/f(end),a1,a2,a3])<epsilon%&&t_now>0.2 %可以重新设定为一个参数
         break;
     end
     

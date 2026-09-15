@@ -140,7 +140,7 @@ while i <= itermax && t_now < timemax
     a3=norm(What-W_old)/norm(What);
     
     %% stopping criteria
-    if i>1&&max([abs(f(end)-f(end-1))/f(end),a1,a2,a3])<epsilon&&t_now>0.08 
+    if i>1&&max([abs(f(end)-f(end-1))/f(end),a1,a2,a3])<epsilon%&&t_now>0.2   %这里的时间设置是为了后面画median plot 
         break;
     end
     
