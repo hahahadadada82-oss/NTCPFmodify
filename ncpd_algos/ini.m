@@ -32,7 +32,7 @@ end
 if isfield(opt,'itermax') 
     itermax = opt.itermax;
 else
-    itermax = 2000; % default 1000
+    itermax = 5000; % default 1000
 end
 
 % max num iteration of inner loop on each block

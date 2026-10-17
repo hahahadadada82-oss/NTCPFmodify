@@ -17,6 +17,7 @@ end
  for i = 1 : num_trials
      length_f(i) = numel(find(o(i).f));
      length_t(i) = numel(find(o(i).t));
+     length_rela(i) = numel(find(o(i).rela_f));
      if hasE == 1
         length_e(i) = numel(find(o(i).e));
      end
@@ -24,7 +25,8 @@ end
  % get the  min length
  length_f_min = min(length_f);
  length_t_min = min(length_t);
- length_all_min = min([length_f_min length_t_min]);
+ length_rela_min = min(length_rela);
+ length_all_min = min([length_f_min length_t_min length_rela_min]);
  if hasE == 1
   length_e_min = min(length_e);
   length_all_min = min([length_all_min length_e_min]);
@@ -35,6 +37,8 @@ end
     %f(i,:)    = o(i).f(1:length_f_min);
     fmin_i(i) = min(f(i,:));
     t(i,:)    = o(i).t(1:length_all_min);
+    rela(i,:)    = o(i).rela_f(1:length_all_min);
+    relamin_i(i) = min(rela(i,:));
     if hasE == 1
       e(i,:)    = o(i).e(1:length_all_min);
       %e(i,:)    = o(i).e(1:length_e_min);
@@ -44,7 +48,9 @@ end
 %% Output handling    
 o2.f      = f;
 o2.t      = t;
+o2.rela      = rela;
 o2.fmin_i = fmin_i;
+o2.relamin_i = relamin_i;
 if hasE == 1
  o2.e      = e;
  o2.emin_i = emin_i;

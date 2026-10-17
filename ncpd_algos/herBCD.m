@@ -2,9 +2,7 @@ function [U,V,W,out] = herBCD(Y,r,opt)
 % Computes order-3 NCPD via BCD with various solver with HER
 % === Inputs ==============================================================
 % Y, r           : order-3 data tensor and factorization rank
-%                  if Y has 1 cell, then Y{1} is the data tensor
-%                  if Y has 4 cell, Y is stored in Tucker form
-%                  Y{1,2,3} are mode-factors A,B,C, Y{4} is core tensor G
+%                  dense double-precision three-way data tensor
 % opt (algorithm parameters)
 %  .timemax      : max run time(sec), default 60
 %  .itermax      : max num iterations of outer loop, default 100
@@ -43,16 +41,15 @@ if (nargin < 3) opt = []; end
 % Initilization of HER parameters
 [beta,betamax,gamma,gamma_b,eta,projMode] = ini_her(opt);
 %% Algorithm initialization
- % get norm_squared and mode-1,2,3 unfolding of Y, and Tucker info 
- [normY2,Y_mode,isTucker,G_mode,Gvec] = dim_norm_mode(Y);
+ % Get the CP input norm and its mode-1,2,3 unfoldings.
+ [normY2,Y_mode] = dim_norm_mode(Y);
  % Allocate space for cost value, compute initial cost
  f  = zeros(1,itermax); 
  fregu  = zeros(1,itermax); 
  rela_f = zeros(1,itermax-1);
  %compute initial f
- if isTucker == 0      f0 = objfun(1,normY2,W,U,V,Y_mode{3});  fregu0=objfun_regu(xi,1,normY2,W,U,V,Y_mode{3});
- elseif isTucker == 1  f0 = objfunTucker(1,normY2,W,U,V,Y,Gvec); 
- end
+ f0 = objfun(1,normY2,W,U,V,Y_mode{3});
+ fregu0 = objfun_regu(xi,1,normY2,W,U,V,Y_mode{3});
  f_hat = f; % allocate space for the restart criterion (*~*)
  fregu_hat = fregu; % allocate space for the restart criterion (*~*)
  % *** This algo uses restarts 
@@ -75,25 +72,11 @@ while i <= itermax && t_now < timemax
     %      = 0.5||Y||_F^2 + 0.5<QvV, W> - <Pv,V>
     % f(W) = 0.5||Y||_F^2 + 0.5|| W * (U*V) ||_F^2 - < Y_3 kr(U,v), W>
     %      = 0.5||Y||_F^2 + 0.5<QwW, W> - <Pw,W>
-    % -- Tucker version with Y = (A*B*C)G --
-    %    f = 0.5|| (A*B*C)G - U * V * W ||_F^2;
-    %      = 0.5||Y||_F^2 + 0.5|| U * V * W ||_F^2 - < G, A'U * B'V * C'W>
-    % Then according to subject of U,V,W, we have
-    % f(U) = 0.5||Y||_F^2 + 0.5|| U * (V*W) ||_F^2 - < AG_1 kr(B'V,C'W), U>
-    %      = 0.5||Y||_F^2 + 0.5<QuU, U> - <Pu,A'U>
-    % f(V) = 0.5||Y||_F^2 + 0.5|| V * (U*W) ||_F^2 - < BG_2 kr(A'U,C'W), V>
-    %      = 0.5||Y||_F^2 + 0.5<QvV, W> - <Pv,B'V>
-    % f(W) = 0.5||Y||_F^2 + 0.5|| W * (U*V) ||_F^2 - < CG_3 kr(A'U,B'V), W>
-    %      = 0.5||Y||_F^2 + 0.5<QwW, W> - <Pw,C'W>
     %}
     %% *** On U ***
      % Compute parameters for update
      Qu = (Vhat'*Vhat).*(What'*What);
-     if isTucker == 0
-        Pu = Y_mode{1}*kr(Vhat,What); % 1 full size MTTKRP, costly 
-     elseif isTucker == 1
-        Pu = Y{1}*(G_mode{1}*kr(Y{2}'*Vhat,Y{3}'*What)); % 1 smaller MTTKRP
-     end
+     Pu = Y_mode{1}*kr(Vhat,What); % 1 full size MTTKRP, costly
      U_old = U;  
      % Perform the block update
      U = BCD_blkUpdt(xi, U, Qu, Pu, inneritermax); 
@@ -103,11 +86,7 @@ while i <= itermax && t_now < timemax
     %% *** On V ***
      % Compute parameters for update
      Qv = (Uhat'*Uhat).*(What'*What); 
-     if isTucker == 0
-        Pv = Y_mode{2}*kr(Uhat,What); % 1 full size MTTKRP, costly 
-     elseif isTucker == 1
-        Pv = Y{2}*(G_mode{2}*kr(Y{1}'*Uhat,Y{3}'*What)); % 1 smaller MTTKRP
-     end
+     Pv = Y_mode{2}*kr(Uhat,What); % 1 full size MTTKRP, costly
      V_old = V;
      % Perform the block update
      V = BCD_blkUpdt(xi, V, Qv, Pv, inneritermax); 
@@ -117,11 +96,7 @@ while i <= itermax && t_now < timemax
     %% *** On W ***
      % Compute parameters for update
      Qw = (Uhat'*Uhat).*(Vhat'*Vhat); 
-     if isTucker == 0
-       Pw = Y_mode{3}*kr(Uhat,Vhat); % 1 full size MTTKRP, costly 
-     elseif isTucker == 1
-       Pw = Y{3}*(G_mode{3}*kr(Y{1}'*Uhat,Y{2}'*Vhat)); % 1 smaller MTTKRP
-     end
+     Pw = Y_mode{3}*kr(Uhat,Vhat); % 1 full size MTTKRP, costly
      W_old = W;
      % Perform the block update
      W = BCD_blkUpdt(xi, W, Qw, Pw, inneritermax); 
@@ -129,14 +104,9 @@ while i <= itermax && t_now < timemax
      What = W + beta*(W - W_old); % extrapolation
     if projMode(3) == 1  What = max(0,What);  end % Projection 
     %% Error computations and restart ***
-    if isTucker == 0
-     f_hat(i)    = objfun(2,normY2,W,Pw,Qw); % f_hat, time included   
-     [f(i), t_f] = objfun(1,normY2,W,U,V,Y_mode{3}); % f, time to be reduced   
-     [fregu(i), t_fregu] = objfun_regu(xi,1,normY2,W,U,V,Y_mode{3});
-    elseif isTucker == 1
-     f_hat(i)    = objfunTucker(2,normY2,W,Pw,Qw); % f_hat, time included
-     [f(i), t_f] = objfunTucker(1,normY2,W,U,V,Y,Gvec); % f, time to be reduced 
-    end
+    f_hat(i)    = objfun(2,normY2,W,Pw,Qw); % f_hat, time included
+    [f(i), t_f] = objfun(1,normY2,W,U,V,Y_mode{3}); % f, time to be reduced
+    [fregu(i), t_fregu] = objfun_regu(xi,1,normY2,W,U,V,Y_mode{3});
     time_f = time_f  + t_f+t_fregu;
     a1=norm(Uhat-U_old)/norm(Uhat);
     a2=norm(Vhat-V_old)/norm(Vhat);

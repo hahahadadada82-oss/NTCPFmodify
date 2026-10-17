@@ -1,4 +1,4 @@
-function o2 = getResult(o, fmin_i, emin_i, timemax, mMode)
+function o2 = getResult(o, fmin_i, emin_i, relamin_i, timemax, mMode)
 % This function takes in a o struct, fmin_i, emin_i, timemax, mMode
 % mMode   : mean = 0, default median = 1
 % It extract  f, e, fmin, emin, t, and output a new o struct with sub-fields
@@ -13,7 +13,7 @@ function o2 = getResult(o, fmin_i, emin_i, timemax, mMode)
 %   me_t       mean of e(time)
 % If the subfiel e does not exist in struct o then no operation on e.
 %% Input hanlding
-if nargin < 5  mMode = 1; end
+if nargin < 6  mMode = 1; end
 %% Does subfiel e exists in o ?
 if isfield(o,'e')  hasE = 1;
 else               hasE = 0;
@@ -25,6 +25,10 @@ if size(fmin_i,2) > size(fmin_i,1) fmin_i = fmin_i'; end
 % subtract all f in o from fmin_i for each trial
 f = bsxfun(@minus,o.f,fmin_i);
 
+if size(relamin_i,2) > size(relamin_i,1) relamin_i = relamin_i'; end
+% subtract all f in o from fmin_i for each trial
+rela = bsxfun(@minus,o.rela,relamin_i);
+
 % on e
 if hasE == 1
 % Make sure fmin_i and emin_i is column vector
@@ -35,11 +39,13 @@ end
 %% Get mean curve (on iteration), median is prefered
 if mMode == 1 % median (default)
  mf_iter = median(f);
+ mrela_iter = median(rela);
  if hasE == 1
    me_iter = median(e);
  end
 elseif mMode == 0 % mean
   mf_iter = mean(f);
+  mrela_iter = mean(rela);
  if hasE == 1
    me_iter = mean(e);
  end
@@ -47,6 +53,7 @@ end
 %% Get Liner Interpolation on time
 % on f
 [ft,T] = multiLinInterp(f,o.t,timemax);
+[relat,relaT] = multiLinInterp(rela,o.t,timemax);
 % on e
  if hasE == 1
    et = multiLinInterp(e,o.t,timemax);
@@ -54,11 +61,13 @@ end
 %% Get mean curve (on time), median is prefered
 if mMode == 1 % median
  mf_t = median(ft);
+ mrela_t = median(relat);
  if hasE == 1
    me_t = median(et);
  end
 elseif mMode == 0 % mean
  mf_t = mean(ft);
+ mrela_t = mean(relat);
  if hasE == 1
    me_t = mean(et);
  end
@@ -69,6 +78,11 @@ o2.mf_iter = mf_iter;
 o2.t       = T;
 o2.f_t     = ft;
 o2.mf_t    = mf_t;
+o2.rela_f       = rela;
+o2.mrela_iter = mrela_iter;
+o2.relat       = relaT;
+o2.rela_t     = relat;
+o2.mrela_t    = mrela_t;
 if hasE == 1
     o2.e       = e;
     o2.me_iter = me_iter;

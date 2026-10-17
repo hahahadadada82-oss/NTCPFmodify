@@ -1,12 +1,5 @@
-%T = tucker_als(tensor(T), 20); 
 m=20;
-Y=double(indian_pines);  
-%T.U{1}=T.U{1}+randn(size(T.U{1}));
-%T.U{2}=T.U{2}+randn(size(T.U{2}));
-%T.U{3}=T.U{3}+randn(size(T.U{3}));
-%T.core=T.core+randn(size(T.core));
-%Y={T.U{1},T.U{2},T.U{3},double(T.core)};
-%s=size(T);% size of problem
+Y=double(indian_pines);
 s=size(Y);
 R=15;
 o1(m) = struct('f',[],'t',[]);

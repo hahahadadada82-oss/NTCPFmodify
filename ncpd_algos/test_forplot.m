@@ -32,7 +32,7 @@ for i=1:m
     o1(i).e=e_mean1;
     o1(i).t=out1.t;
     o1(i).rela_f=out1.rela_f;
-%{
+
     opt.stepmethod='HFA';
     opt.modify='E';
     opt.projchoose='BF';
@@ -53,7 +53,7 @@ for i=1:m
     o3(i).e=e_mean3;
     o3(i).t=out3.t;
     o3(i).rela_f=out3.rela_f;
-%}
+
     opt.stepmethod='HFA';
     opt.modify='E';
     opt.projchoose='BF';
