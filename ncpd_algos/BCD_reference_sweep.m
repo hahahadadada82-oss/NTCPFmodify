@@ -1,9 +1,5 @@
 function [U,V,W] = BCD_reference_sweep(Y_mode,U,V,W,xi,inneritermax)
-% One full cyclic reference BCD sweep, ALWAYS from the saved checkpoint.
-%
-% This uses exactly the same regularized block subproblem as HalpernBCD.
-% Its analysis assumes each BCD_blkUpdt call returns an EXACT minimizer.
-% Finite inneritermax makes this a numerical approximation of that sweep.
+% One cyclic BCD sweep starting from the supplied CP factors.
 
 Qu = (V'*V).*(W'*W);
 Pu = ntcpf_mode_rhs(1,Y_mode,U,V,W);

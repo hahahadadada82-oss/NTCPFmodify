@@ -1,23 +1,8 @@
 function [check_record,U_oldproj,V_oldproj,W_oldproj,out] = HalpernBCD(Y,r,check,opt)
-% HalpernBCD with a periodic exact-BCD-reference safeguard.
-%
-% This replaces the original per-block sliding-window checks. Theoretical
-% guarantee: assuming exact reference block solves and well-defined feasible
-% Halpern candidates, accumulation points of accepted checkpoints are
-% coordinate-wise minima of the regularized objective.
-%
-% Inputs retain the interface of the supplied HalpernBCD.m.
-%   check = 0 : original unsafeguarded acceleration
-%   check = 1 : periodic checkpoint safeguard
-%   opt.check_interval : positive integer, default 5 (paper's stated period)
-% No new continuously tuned acceleration parameter is introduced.
-%
-% The code uses the user's existing ini, dim_norm_mode, kr, objfun_regu,
-% BCD_blkUpdt and halpernstep functions.
-%
-% IMPORTANT: BCD_blkUpdt is a FINITE-ITERATION AHALS routine. The exact
-% block-minimization assumption is an idealization for the proof, not an
-% exact numerical property of this implementation.
+% Halpern-accelerated nonnegative CP tensor factorization.
+% Y: dense third-order tensor, r: CP rank.
+% check: 1 enables the periodic safeguard, 0 disables it.
+% opt.check_interval: number of outer iterations between checks (default 5).
 
 if nargin < 3 || isempty(check), check = 0; end
 if nargin < 4 || isempty(opt), opt = struct(); end
@@ -59,7 +44,7 @@ f0 = F_checkpoint - 0.5*xi*(norm(U0,'fro')^2 + ...
 t0 = toc(clock_start);
 
 % 0 = accelerated endpoint accepted, 1 = reference sweep selected.
-% Exactly ONE entry per checkpoint, not one per tensor factor.
+% Record one safeguard decision per checkpoint.
 check_record = zeros(1,0);
 checkpoint_iters = zeros(1,0);
 checkpoint_obj = zeros(1,0);
@@ -79,12 +64,12 @@ for i = 1:itermax
         break;
     end
 
-    % Save the previous accepted/unchecked outer iterate for diagnostics.
+    % Store the preceding outer iterate.
     U_before = U_oldproj;
     V_before = V_oldproj;
     W_before = W_oldproj;
 
-    % -------- Block U (identical Halpern construction to supplied code) --
+    % -------- U update --------
     Qu = (V_oldproj'*V_oldproj).*(W_oldproj'*W_oldproj);
     Pu = ntcpf_mode_rhs(1,Y_mode, ...
         U_oldproj,V_oldproj,W_oldproj);
@@ -111,7 +96,7 @@ for i = 1:itermax
         W_new_im,stepmethod,modify,projchoose);
     W_newproj = max(0,(1-beta)*W_newproj + beta*W0);
 
-    % -------- Periodic checkpoint, AFTER all three block updates --------
+    % -------- Periodic safeguard after the three block updates --------
     % Include a final partial interval when an iteration/time cap is hit.
     checkpoint_due = check == 1 && ...
         (mod(i,check_interval)==0 || i==itermax || ...
@@ -121,8 +106,7 @@ for i = 1:itermax
         F_candidate = ntcpf_regobjective(normY2,Y_mode, ...
             U_newproj,V_newproj,W_newproj,xi);
 
-        % CRITICAL: reference sweep starts from the PREVIOUS CHECKPOINT,
-        % NOT from the just-computed Halpern candidate.
+        % Start the reference BCD sweep from the last accepted checkpoint.
         [B_U,B_V,B_W] = BCD_reference_sweep(Y_mode, ...
             Z_U,Z_V,Z_W,xi,inneritermax);
         F_reference = ntcpf_regobjective(normY2,Y_mode, ...
@@ -132,9 +116,7 @@ for i = 1:itermax
             error('Reference BCD sweep returned a nonfinite objective.');
         end
         if F_reference > F_checkpoint
-            % Finite AHALS iterations or floating-point errors can violate
-            % descent. Keep the previous checkpoint, but do NOT regard
-            % this as a verified instance of the exact-reference theorem.
+            % Retain the previous checkpoint if the reference objective increases.
             warning('HalpernBCD:ReferenceNotDescending', ...
                 'Reference sweep increased F. Retaining last checkpoint.');
             reference_failures = reference_failures + 1;
@@ -172,7 +154,7 @@ for i = 1:itermax
         reference_obj(end+1) = F_reference;
     end
 
-    % Bookkeeping uses the ACTUALLY accepted endpoint after rollback.
+    % Record the current iterate and objective.
     current_F = ntcpf_regobjective(normY2,Y_mode, ...
             U_newproj,V_newproj,W_newproj,xi);
     pen = 0.5*xi*(norm(U_newproj,'fro')^2 + ...
@@ -208,7 +190,7 @@ for i = 1:itermax
         break;
     end
 
-    % With the periodic safeguard enabled, only stop at checkpoints.
+    % Check stopping conditions at safeguard checkpoints.
     if i > min_iter && i > 1 && (check == 0 || checkpoint_due)
         relchange = abs(fregu(i)-fregu(i-1))/max(1,abs(fregu(i-1)));
         if max([relchange,a1,a2,a3]) < epsilon
@@ -217,15 +199,14 @@ for i = 1:itermax
     end
 end
 
-% A time cap can occur before the next check. Return an accepted checkpoint
-% rather than an unchecked intermediate candidate in the safeguarded mode.
+% Return the last accepted checkpoint if the time limit ends mid-interval.
 if check == 1 && last_completed > 0 && ...
         (isempty(checkpoint_iters) || checkpoint_iters(end) ~= last_completed)
     U_oldproj = Z_U;
     V_oldproj = Z_V;
     W_oldproj = Z_W;
     partial_interval_discarded = true;
-    % Match the final reported objective and stored iterate to the output.
+    % Update the recorded final objective and factors.
     fregu(last_completed) = F_checkpoint;
     f(last_completed) = F_checkpoint - 0.5*xi*( ...
         norm(Z_U,'fro')^2+norm(Z_V,'fro')^2+norm(Z_W,'fro')^2);

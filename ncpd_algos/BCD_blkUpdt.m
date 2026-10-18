@@ -14,7 +14,7 @@ end
 function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
     % Computes an approximate sol of 
     %           min_{V >= 0} ||M-UV||_F^2 
-    % with an exact block-coordinate descent scheme. 
+    % using cyclic coordinate updates. 
     % === Input ===============================================================
     % M  : m-by-n matrix 
     % U  : m-by-r matrix
