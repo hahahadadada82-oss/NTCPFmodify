@@ -1,6 +1,6 @@
 # NTCPF — CP-only MATLAB implementation
 
-This package contains the nonnegative third-order **CP tensor factorization** implementations (Halpern acceleration and HER baseline). The application-level solvers accept a dense MATLAB `double` tensor directly. There is **no `isTucker` setting or compressed-core input option** in these solvers.
+This package contains the nonnegative third-order **CP tensor factorization** implementations (Halpern acceleration and HER baseline). The application-level solvers accept a dense MATLAB `double` tensor directly. 
 
 ## Run
 
@@ -29,8 +29,5 @@ opt.check_interval = 5;
 ```
 
 - For HalpernBCD, `check=1` enables the periodic reference-BCD safeguard, and `check=0` disables it.
-- Tensor Toolbox (in `tensor_toolbox-master/`) is a separate, third-party MATLAB dependency used by some experimental scripts. It has **not been edited**. Its license and author attributions are preserved.
+- Tensor Toolbox (in `tensor_toolbox-master/`) is a separate, third-party MATLAB dependency used by some experimental scripts. 
 - The source-only ZIP excludes the large sample datasets, `.mat` results, graphics and experiment archives, and includes the MATLAB code plus original Tensor Toolbox source and documentation. The full-project ZIP also includes the original data and graphics.
-- `CHANGELOG_CP_ONLY.md` records precisely which project-specific files changed or were removed.
-
-**Scope and verification:** These changes remove the alternate compressed-tensor input branches and make all related interfaces CP-only. The remaining algorithm logic and experimental scripts were not otherwise revised. MATLAB/Octave execution was not available during preparation, so verification is static (signature consistency, symbol references, author-comment preservation and unchanged-code comparison), not a full reproduction of experiments.
