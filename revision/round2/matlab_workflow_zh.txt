@@ -74,14 +74,17 @@ Tensorlab：
   文档：https://www.tensorlab.net/doc/
   按官方许可获取并解压，随后：
     addpath(genpath('/你的实际目录/tensorlab'));
-  要求同一安装中的 cpd_nls、cpd_core、nlsb_gndl 及其配套函数。
-  GN adapter 使用非负约束并加入同一 xi 的目标、梯度和 GN 矩阵乘；不能以无约束 cpd_nls 结果冒充公平的非负基线。
+  要求同一安装中的 nlsb_gndl、cpdgen、mtkrprod、mpcg 及其配套函数。
+  GN adapter 直接调用非负约束 nlsb_gndl，使用 Tensorlab 的 cpdgen / mtkrprod 计算残差和梯度，使用 r4_gn_product 计算不显式组装矩阵的 CP Gauss–Newton 乘积；同一 xi 同时加入目标、梯度和 GN 矩阵乘。
+  不再经过 cpd_nls / cpd_core 的自定义 Algorithm 分派。
   adapter 在调用时临时把选定 Tensorlab 放到路径前端，避免旧 utils/kr 与 Tensorlab 的同名函数冲突，退出后恢复路径。无需手工删改旧 kr。
 
 检查 MATLAB 实际解析到的文件，并运行小例子：
   which lbfgsb_wrapper -all
-  which cpd_nls -all
   which nlsb_gndl -all
+  which cpdgen -all
+  which mtkrprod -all
+  which mpcg -all
   deps = r4_dependencies(methods12,true);
   core_check = r4_smoke_test(false);
   gradient_check = r4_check_gradients();
@@ -89,6 +92,8 @@ Tensorlab：
   all_check = r4_smoke_test(true);
   save(fullfile(outroot,'installation_checks.mat'), ...
        'deps','core_check','gradient_check','external_check','all_check');
+
+若旧版在 cpd_core 的 warning 行报“不支持 function_handle 输入”，更新同一 revision 分支的项目代码（包括新的 r4_gn_product.m / r4_check_gn_product.m 和 GN adapter、依赖/检查函数），然后单独重跑 r4_check_external({'GN'})。该检查先将 GN 矩阵乘与独立显式 Jacobian 对照，再运行 Tensorlab 的小例子。无需修改 Tensorlab 源码，也无需为此重新编译已成功的 L-BFGS-B MEX。
 
 不具备外部依赖时，可以先只检查 block 方法；但完整基线实验会明确报缺依赖，不会悄悄把缺失方法从比较中删掉。新的合成 runner 自己生成 dense 数组，不要求 Tensor Toolbox；直接运行旧 tensor / ktensor 脚本仍需要其原工具箱。COIL 分类还需要 Statistics and Machine Learning Toolbox 的 cvpartition、templateSVM、fitcecoc、boxplot。源文件校验依赖 MATLAB JVM。
 

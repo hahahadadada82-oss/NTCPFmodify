@@ -43,7 +43,7 @@ else
     environment.computer=computer;
     environment.packages=ver;
     environment.lbfgsb=which('lbfgsb_wrapper');
-    environment.tensorlab=which('cpd_nls');
+    environment.tensorlab=which('nlsb_gndl');
     environment.created=datestr(now,30);
     save(manifest,'cfg','signature','source_signature','environment','method_specs');
 end

@@ -124,7 +124,9 @@ of assuming a particular Tensor Toolbox `cp_opt` interface.
    `164463486a20a5185dd087c2636b6b278a297e4b`; compile its MATLAB MEX with a C
    compiler. See `baselines/README.md` for exact installation and interfaces.
 3. A licensed [Tensorlab](https://www.tensorlab.net/) installation providing
-   `cpd_nls`, `cpd_core`, and `nlsb_gndl`. Tensorlab code is not redistributed.
+   `nlsb_gndl`, `cpdgen`, `mtkrprod`, and `mpcg` from the same installation.
+   GN calls the bound-constrained solver directly; `cpd_nls`/`cpd_core` are
+   not required by this adapter. Tensorlab code is not redistributed.
 
 Do not silently remove a missing solver from the formal comparison. The
 runner fails at startup if a requested baseline is absent.

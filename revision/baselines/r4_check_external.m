@@ -20,6 +20,7 @@ for k = 1:numel(methods)
         case 'L-BFGS-B'
             result = r4_run_lbfgsb(problem,U0,opts); name = 'LBFGSB';
         case 'GN'
+            report.GN_product = r4_check_gn_product();
             result = r4_run_tensorlab_gn(problem,U0,opts); name = 'GN';
         otherwise
             error('R4:Methods','Only external engines are checked here.');
@@ -37,6 +38,20 @@ for k = 1:numel(methods)
     assert(all(diff(result.trace.F)<=1e-9*max(1,initial.objective)), ...
         'A trial point appears in the accepted-iterate trace.');
     assert(abs(result.metrics.objective-result.trace.F(end))<1e-12);
+    if strcmp(name,'GN')
+        assert(result.work.hessian_vector_products>0 && ...
+            result.details.accepted_changes_observed>0, ...
+            'GN did not take a step using its matrix-free model.');
+        % Check the new native residual-gradient callback independently at
+        % saved accepted points, including points before final validation.
+        sample = unique(round(linspace(1,numel(result.trace.t),7)));
+        for j = sample
+            direct = r4_metrics(r4_unpack(result.trace.x(:,j),problem),problem);
+            assert(abs(result.trace.kkt_rel(j)-direct.kkt_rel) <= ...
+                1e-10*max(1,direct.kkt_rel), ...
+                'Native GN gradient does not match the common KKT diagnostic.');
+        end
+    end
     report.(name) = struct('metrics',result.metrics,'status',result.status, ...
         'runtime',result.runtime,'iterations',result.work.iterations,'trace_check',trace_check);
 end

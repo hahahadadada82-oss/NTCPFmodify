@@ -31,7 +31,7 @@ for k = 1:numel(methods)
             items(k).note = ['Requires the compiled official L-BFGS-B-C MEX ', ...
                 '(stephenbeckr/L-BFGS-B-C), not an unrelated lbfgsb.m.'];
         case 'GN'
-            required = {'cpd_nls','cpd_core','nlsb_gndl','cpdgen','mtkrprod','mpcg'};
+            required = {'nlsb_gndl','cpdgen','mtkrprod','mpcg'};
             available = true;
             for j = 1:numel(required)
                 items(k).paths.(required{j}) = which(required{j});
@@ -39,7 +39,7 @@ for k = 1:numel(methods)
             end
             items(k).available = available;
             items(k).note = ['Requires a user-installed Tensorlab with its ', ...
-                'cpd_nls/cpd_core and bound-constrained nlsb_gndl APIs.'];
+                'bound-constrained nlsb_gndl, cpdgen, mtkrprod and mpcg APIs.'];
         otherwise
             error('R4:Methods','Unknown method "%s".',methods{k});
     end

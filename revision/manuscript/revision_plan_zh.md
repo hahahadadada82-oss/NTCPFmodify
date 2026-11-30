@@ -258,7 +258,10 @@ Tensorlab的 bound-constrained `nlsb_gndl`，通过CP结构的梯度/JHJ乘积�
 做inexact Gauss–Newton。二者与AHALS/HER/HFB使用同一xi、初值和损失归一化。
 没有把无约束GN结果事后截断当作非负GN，也没有复制受限制的Tensorlab源码。
 
-`cpd_nls` 的Algorithm接口是四参数，`nlsb_gndl`需要六参数，因此必须有bridge。
+GN adapter 直接使用 `nlsb_gndl(F,dF,lower,upper,U0,options)` 的六参数接口，
+不经过 `cpd_nls` / `cpd_core` 的自定义Algorithm分派。残差和梯度使用Tensorlab
+的 `cpdgen` / `mtkrprod`，CP结构的矩阵乘由 `r4_gn_product` 提供，并通过
+`r4_check_gn_product` 与独立构造的显式Jacobian核对。
 ridge项同时加到objective、JHF、JHJx和块预条件器。L-BFGS-B通过官方MEX回调
 记录接受点，试探线搜索点不能伪装成外迭代。
 

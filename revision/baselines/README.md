@@ -54,23 +54,22 @@ The baseline name is **nonnegative all-at-once L-BFGS-B**, rather than unmodifie
 
 ## 2. Tensorlab: bound-constrained inexact Gauss-Newton
 
-Install Tensorlab from its [official site](https://www.tensorlab.net/) according to its [license](https://www.tensorlab.net/license.txt). The Tensorlab source is not redistributed here. The adapter follows the Tensorlab 3.0 `cpd_nls`, `cpd_core`, and `nlsb_gndl` APIs; other versions must expose these same interfaces.
+Install Tensorlab from its [official site](https://www.tensorlab.net/) according to its [license](https://www.tensorlab.net/license.txt). The Tensorlab source is not redistributed here. The adapter directly uses the Tensorlab 3.0 `nlsb_gndl`, `cpdgen`, `mtkrprod`, and `mpcg` APIs; other versions must expose these same interfaces.
 
 ```matlab
 addpath(genpath('/absolute/path/to/tensorlab'));
 r4_dependencies({'GN'},true);
 ```
 
-The official [complex optimization documentation](https://www.tensorlab.net/doc/complexoptimization.html) describes the bound-constrained solvers. In Tensorlab 3.0 the signatures are:
+The official [complex optimization documentation](https://www.tensorlab.net/doc/complexoptimization.html) describes the bound-constrained solvers. The adapter calls the six-argument solver interface directly:
 
 ```matlab
-[U,out] = cpd_nls(Y,U0,options);
 [U,out] = nlsb_gndl(F,dF,lower,upper,U0,options);
 ```
 
-`cpd_nls` invokes an `options.Algorithm` with **four** inputs, whereas `nlsb_gndl` needs **six**. Therefore setting `options.Algorithm=@nlsb_gndl` directly is not sufficient. The project supplies an explicit four-input bridge that constructs zero lower bounds and infinite upper bounds for every factor and calls `nlsb_gndl` with all six arguments.
+The lower bound is zero and the upper bound is positive infinity for every real factor entry; both bounds have zero imaginary parts. The adapter supplies objective and derivative callbacks to the actual bound-constrained Tensorlab optimizer. It does not invoke `cpd_nls` or `cpd_core` and does not pass a custom `Algorithm` through their dispatch code.
 
-`LargeScale=true` makes Tensorlab provide `dF.JHF(U)` and `dF.JHJx(U,v)`. The latter applies the CP Gauss-Newton matrix without assembling the full Jacobian or Hessian. The adapter adds the regularizer consistently:
+The objective uses Tensorlab's `cpdgen` and caches the explicit residual; `dF.JHF(U)` uses `mtkrprod` on that residual. The project helper `r4_gn_product` supplies the analytic CP product `dF.JHJx(U,v)` from factor Gram matrices without assembling the full Jacobian or Hessian. Supplying `JHF` and `JHJx` selects the matrix-free solver interface. The adapter adds the regularizer consistently:
 
 ```text
 F_xi(U)       = F_0(U) + xi/2 * ||pack(U)||^2
@@ -80,9 +79,13 @@ GN_product_xi = JHJx_0(U,v) + xi * v
 
 This is equivalent to appending `sqrt(xi)*pack(U)` to the residual. Tensorlab's bound-constrained dogleg/trust-region method computes an inexact step using conjugate gradients. The defaults are 15 inner CG iterations and relative CG tolerance `1e-6`, both configurable through `cg_max_iters` and `cg_tol`.
 
-The block-Jacobi preconditioner solves blocks `Hadamard_{m!=n}(U_m'*U_m)+xi*I` using Cholesky factors. When a block is numerically singular, a small positive shift is applied **only to the preconditioner**, and its largest value is saved in `details.preconditioner_shift_max`. This shift does not change the objective, gradient or GN matrix product. Tensorlab's original unregularized inverse preconditioner is disabled with `M=false`.
+The block-Jacobi preconditioner supplied through `dF.M` solves blocks `Hadamard_{m!=n}(U_m'*U_m)+xi*I` using Cholesky factors. When a block is numerically singular, a small positive shift is applied **only to the preconditioner**, and its largest value is saved in `details.preconditioner_shift_max`. This shift does not change the objective, gradient or GN matrix product.
 
-For the verified `nlsb_gndl` implementation, `JHF` is evaluated at the current accepted iterate; trial objective evaluations are not logged as accepted points. A final accepted iterate is appended if the native solver stops before the next gradient call. The adapter temporarily places the selected Tensorlab installation first on the MATLAB path so that names such as `kr` resolve to Tensorlab's own helpers, then restores the incoming path, including on errors. `cpd_nls`, `cpd_core` and `nlsb_gndl` must resolve to the same installation.
+In the inspected `nlsb_gndl` source, `JHF` is evaluated at the current accepted iterate; trial objective evaluations are not logged as accepted points. A final accepted iterate is appended if the native solver stops before the next gradient call. The adapter temporarily places the selected Tensorlab installation first on the MATLAB path so that names such as `kr` resolve to Tensorlab's own helpers, then restores the incoming path, including on errors. `nlsb_gndl`, `cpdgen`, `mtkrprod`, and `mpcg` must resolve to the same installation.
+
+### Existing `cpd_core:unknownAlgorithm` error
+
+The earlier adapter supplied a custom function handle to `cpd_nls`. Some Tensorlab releases format their unknown-algorithm warning with that handle directly, which raises `warning`'s unsupported-`function_handle` error before optimization starts. Disabling the warning does not fix its invalid argument. Update the project files from the revision branch, including `r4_run_tensorlab_gn.m`, `r4_gn_product.m`, `r4_check_gn_product.m`, and the dependency/check helpers, then run `r4_check_external({'GN'})`. The direct interface above avoids that dispatch path. There is no need to edit Tensorlab's source or rebuild the L-BFGS-B MEX for this fix.
 
 ## 3. Running the baseline checks
 
@@ -90,11 +93,14 @@ With the project and dependencies on the MATLAB path:
 
 ```matlab
 r4_check_gradients();                 % no external toolbox needed
+r4_check_gn_product();                % explicit-Jacobian check; no external toolbox
 r4_check_external({'L-BFGS-B'});       % compiled official MEX required
 r4_check_external({'GN'});            % licensed Tensorlab required
 r4_check_external();                  % both required; no silent skipping
 r4_smoke_test(true);                  % also check the block-method integration
 ```
+
+The GN external check also runs `r4_check_gn_product` before invoking Tensorlab. This checks the matrix-free product against an independently formed Jacobian on small problems, including zero columns and the regularization term. It is a derivative check, not a benchmark result.
 
 An individual run uses the same interface for either engine:
 
@@ -142,12 +148,12 @@ The common `gtol` is checked at accepted iterates. Native objective/step termina
 
 Final reconstruction error is computed by explicitly forming `CP(U)-Y`. It is not obtained by subtracting three large Gram-identity terms near machine precision. `r4_objective` also switches to direct residual calculations in the cancellation-sensitive range. A nonzero `xi` generally prevents a noiseless reconstruction from reaching zero residual at the penalized optimum, so the separate unregularized accuracy experiment is needed.
 
-Known callback objective/gradient counts and GN matrix-vector/preconditioner calls are recorded. Tensorlab's complete internal MTTKRP and reconstruction counts are `NaN`, because they cannot be measured reliably without instrumenting its licensed implementation. The code does not infer those counts from nominal iteration numbers.
+Callback objective/gradient counts and GN matrix-vector/preconditioner calls are recorded. The direct GN adapter also counts each explicit `cpdgen` reconstruction and `mtkrprod` contraction, including any common initial/final evaluations in the timed run. These are call counts, not estimates of scalar operations or Tensorlab's lower-level kernel work; they are not inferred from iteration numbers. The separately timed final validation is excluded.
 
 ## 5. Source references and verification status
 
 - L-BFGS-B-C: [official repository](https://github.com/stephenbeckr/L-BFGS-B-C), especially `Matlab/lbfgsb.m`, `Matlab/lbfgsb_wrapper.c`, `Matlab/compile_mex.m` and `src/lbfgsb.h` at the pinned commit.
-- Tensorlab: [official documentation](https://www.tensorlab.net/doc/), especially the CP decomposition and complex optimization sections; function help and source for `cpd_nls`, `cpd_core` and `nlsb_gndl` in the user's licensed installation.
+- Tensorlab: [official documentation](https://www.tensorlab.net/doc/), especially the CP decomposition and complex optimization sections; function help and source for `nlsb_gndl`, `cpdgen`, `mtkrprod`, and `mpcg` in the user's licensed installation.
 - Byrd, Lu, Nocedal and Zhu, *A Limited Memory Algorithm for Bound Constrained Optimization*, SIAM Journal on Scientific Computing, 1995; Zhu, Byrd, Lu and Nocedal, *Algorithm 778: L-BFGS-B*, ACM Transactions on Mathematical Software, 1997.
 - Sorber, Van Barel and De Lathauwer, *Optimization-Based Algorithms for Tensor Decompositions*, SIAM Journal on Optimization, 2013. Cite the actual bounded Tensorlab algorithm and its parameters in addition to the package.
 
