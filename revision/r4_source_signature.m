@@ -1,17 +1,24 @@
 function signature = r4_source_signature(root)
-% Hash the actual MATLAB sources, including uncommitted changes, for resume.
+% Hash computational MATLAB sources, including uncommitted changes, for resume.
 % External engine identities/paths are recorded separately in the manifest.
+% The two editable launchers contain user configuration, saved separately in
+% cfg/main_index/selection. Editing a stage-two method list after screening
+% must not invalidate the computational source hash. All helpers remain hashed.
 if ~usejava('jvm')
     error('r4_source_signature:JVM','Run MATLAB with its JVM to record a source SHA-256.');
 end
 folders={'ncpd_algos','utils','utils_result','revision'};
+editable_launchers={'revision/round2/rr2_stage1_tau.m', ...
+    'revision/round2/rr2_stage2_median.m'};
 names={};
 for k=1:numel(folders)
     entries=dir(fullfile(root,folders{k},'**','*.m'));
     for j=1:numel(entries)
         filename=fullfile(entries(j).folder,entries(j).name);
         relative=filename(numel(root)+2:end);
-        if contains(strrep(relative,'\','/'),'revision/results/'), continue; end
+        portable_relative=strrep(relative,'\','/');
+        if contains(portable_relative,'revision/results/'), continue; end
+        if ismember(portable_relative,editable_launchers), continue; end
         names{end+1}=relative; %#ok<AGROW>
     end
 end

@@ -2,6 +2,34 @@
 
 MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, with HER as a comparison method.
 
+## 当前修订实验：两个独立阶段
+
+本轮全部实验代码已放在同一个仓库中。使用 `reviewer4-revision-20261130`
+分支，并阅读 [完整中文运行说明](revision/round2/README_zh.md)。
+
+- [第一阶段：12 种配置的总 tau-plot](revision/round2/rr2_stage1_tau.m)
+- [第二阶段：手工选择方法后的 median 实验](revision/round2/rr2_stage2_median.m)
+- [全部 19 个辅助脚本及详细说明](revision/round2/)
+
+在 MATLAB 中切换到仓库根目录，按说明安装 L-BFGS-B MEX 和 Tensorlab 后：
+
+```matlab
+run('revision/round2/rr2_stage1_tau.m');
+```
+
+第一阶段生成总图后结束。看完图后，编辑第二阶段脚本中的
+`selected_methods`，再单独运行：
+
+```matlab
+run('revision/round2/rr2_stage2_median.m');
+```
+
+入口自动识别仓库路径，默认结果目录为
+`revision/results/reviewer4_formal_rerun/`。第一阶段的八个 Halpern 配置
+全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
+不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
+MATLAB 数值实验仍需在作者的实验环境运行。
+
 ## Setup
 
 From the project root, run `RunMeFirst.m` in MATLAB, or add the following directories to the MATLAB path:

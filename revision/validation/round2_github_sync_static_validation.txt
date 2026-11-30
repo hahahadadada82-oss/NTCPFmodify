@@ -1,0 +1,6 @@
+Scope: integrate all 19 rr2 MATLAB helpers into revision/round2.
+Command: mh_lint --brief --matlab 2021a revision/round2 revision/r4_source_signature.m
+Result: MISS_HIT Lint Summary: 20 file(s) analysed, everything seems fine
+git diff --check: passed
+MATLAB numeric runtime: not executed
+MEX/Tensorlab experiments: not executed
