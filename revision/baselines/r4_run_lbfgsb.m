@@ -15,7 +15,8 @@ run_timer = tic;
 work = struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'reconstructions',0,'hessian_vector_products',0, ...
     'preconditioner_applications',0,'iterations',NaN);
-trace = struct('t',[],'F',[],'fit',[],'kkt_rel',[]);
+trace = struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[],'is_accepted',false(0,1));
+if opts.store_trace_factors, trace.x=zeros(numel(x0),0); end
 stop_reason = '';
 last_x = x0; last_F = NaN; last_fit = NaN; last_g = [];
 last_iter = 0;
@@ -102,9 +103,17 @@ details = struct('engine','official L-BFGS-B-C MEX', ...
     'validation_time',validation_time, ...
     'native_ftol_definition','(F_old-F_new)/max(1,abs(F_old),abs(F_new)) <= ftol', ...
     'xtol_definition','norm(x_new-x_old)/max(1,norm(x_old)) <= xtol');
+details.trace_storage=struct('enabled',opts.store_trace_factors, ...
+    'overhead_in_runtime',true,'policy','trace.x stores only confirmed accepted points; no line-search trials.');
+details.trace_iteration_definition='Official MEX completed-iteration counter at acceptance recognition.';
+details.halpern_safeguard=false; details.acceptance_mode='lbfgsb_native';
 result = struct('method','L-BFGS-B','factors',{factors},'trace',trace, ...
     'metrics',metrics,'status',stop_reason,'runtime',runtime, ...
     'validation_time',validation_time,'work',work,'details',details);
+method_spec=r4_method_spec('L-BFGS-B');
+result.method_family=method_spec.family; result.method_history=method_spec.history;
+result.method_canonical_id=method_spec.canonical_id; result.method_spec=method_spec;
+result.halpern_safeguard=false; result.acceptance_mode='lbfgsb_native';
 
     function [F,g,aux] = evaluate(x)
         [F,g,aux] = r4_objective(x,problem);
@@ -174,6 +183,13 @@ result = struct('method','L-BFGS-B','factors',{factors},'trace',trace, ...
         trace.F(end+1,1) = F;
         trace.fit(end+1,1) = fit;
         trace.kkt_rel(end+1,1) = kkt;
+        trace.iter(end+1,1) = last_iter;
+        trace.is_accepted(end+1,1) = true;
+        if opts.store_trace_factors
+            % last_x is updated only by accept(); pending MEX trial buffers
+            % are copied before acceptance and are never stored here.
+            trace.x(:,end+1)=last_x;
+        end
     end
 
     function kkt = projected_kkt(x,g)

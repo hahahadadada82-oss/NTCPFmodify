@@ -1,0 +1,62 @@
+{
+  "timestamp_utc": "2026-11-30T11:38:46.807791+00:00",
+  "command": [
+    "python",
+    "-m",
+    "miss_hit.mh_lint",
+    "--matlab",
+    "2021a",
+    "--input-encoding",
+    "utf-8",
+    "--ignore-config",
+    "--brief",
+    "revision",
+    "ncpd_algos/halpernstep.m"
+  ],
+  "exit_code": 0,
+  "stdout": "MISS_HIT Lint Summary: 34 file(s) analysed, everything seems fine\n",
+  "stderr": "",
+  "formal_method_ids": [
+    "AHALS",
+    "HER",
+    "HC-BF",
+    "HC-AF",
+    "HA-BF",
+    "HA-AF",
+    "HFA-BF",
+    "HFA-AF",
+    "HFB-BF",
+    "HFB-AF",
+    "L-BFGS-B",
+    "GN"
+  ],
+  "static_registry_and_dispatch_wiring_checks": "passed",
+  "matlab_runtime_executed": false,
+  "external_native_solvers_executed": false,
+  "numerical_dispatch_and_snapshot_tests": "provided for both acceptance mechanisms; not executed in this environment",
+  "source_sha256": {
+    "revision/r4_method_ids.m": "3f1751685ac990b394755f932ed0e956fde67707f5a1c0f11fa57dd23417aeb3",
+    "revision/r4_method_spec.m": "81c3cf1357f35f2f2480021d816ce541b3b0487ae287b9302ddb6ede4f1c364b",
+    "revision/r4_method_specs.m": "a603424c237c79ad313afdee581d03397f685e750b9c7a77b522cdd6c92c8b83",
+    "revision/r4_method_style.m": "0b32b7019f459d093cd8d71e68588ea7e175eb70c198b0053cd8cb65f24772c4",
+    "revision/r4_check_methods.m": "c5717d3dce1c22cfb1b1b2a070c4d753cd80cd448f20e78b6ed9f6b7301f8acf",
+    "revision/r4_run_block.m": "0f1c24da963614dcb4dfb3daadbadee5782495ba85b459e932e87a30434219da",
+    "revision/run_reviewer4.m": "61c9e4db7d228e49877d1e0eb4571a71a0dbc50c66adca922bf5b6d6115851bd",
+    "revision/r4_paired_ablation.m": "92a9440d36c1e52e503a68b5519c2c237d73b5d94b37bacb74d22e7dabb133c3",
+    "revision/r4_config.m": "2d052ccc6b50878a08b666a5a6ee1f3da047eee22c197e33d2306f7c0e84ebf3",
+    "revision/r4_analyze.m": "014d332195398d9789714e5c756d354d2bcd05d6b0d241abae3644dc88c5a526",
+    "revision/r4_smoke_test.m": "215951c8465335dbb84151c5ad88a7ca18e1b8ccb074612245242b6777171ed7",
+    "revision/shared/r4_options.m": "265c85eba834444f2ac2eec347861ea41aed9c6d69e89303cb186728756c77e8",
+    "revision/shared/r4_check_trace_factors.m": "8a6c9405c9fa40e831c0dca99927f39775f46f06e5b45a8e222964edcaa2a770",
+    "revision/baselines/r4_dependencies.m": "11ea4a99094bca2fa5b9867cd94ea14e8aa34411e85f681ea2f437b24086fd16",
+    "revision/baselines/r4_run_lbfgsb.m": "f28fd5e5c5ae2fb7f28b3370b6108ab93565a1af2ca75c601a4385f6492f24d1",
+    "revision/baselines/r4_run_tensorlab_gn.m": "fe5ff24496640303ed5e79fa42670ad588968a8bd202a6e31e19524f0b71346f",
+    "revision/baselines/r4_check_external.m": "5f8585dd2c90c591b351bfb765599ec7b6f2eb2e06539986978951380cba438a"
+  },
+  "git_diff_check": "passed on the same final review",
+  "halpern_safeguard_default": false,
+  "provided_matlab_test_modes": [
+    "check=0: all logged actual iterates, zero reference/check/rollback work",
+    "check=1: original periodic safeguard and accepted-checkpoint filtering"
+  ]
+}

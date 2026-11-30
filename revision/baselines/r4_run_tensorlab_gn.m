@@ -31,7 +31,8 @@ warning_guard = onCleanup(@()warning(warning_state.state,'cpd_core:unknownAlgori
 warning('off','cpd_core:unknownAlgorithm');
 
 run_timer = tic;
-trace = struct('t',[],'F',[],'fit',[],'kkt_rel',[]);
+trace = struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[],'is_accepted',false(0,1));
+if opts.store_trace_factors, trace.x=zeros(numel(x0),0); end
 work = struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',NaN, ...
     'reconstructions',NaN,'hessian_vector_products',0, ...
     'preconditioner_applications',0,'iterations',NaN, ...
@@ -125,9 +126,17 @@ details = struct('engine','Tensorlab nlsb_gndl bound-constrained Gauss-Newton', 
 % Nested function handles capture the run workspace and are unnecessary in
 % a saved result. Store the human-readable optimizer identity instead.
 details.native_options.Algorithm = 'r4 bridge to nlsb_gndl';
+details.trace_storage=struct('enabled',opts.store_trace_factors, ...
+    'overhead_in_runtime',true,'policy','trace.x stores current accepted gradient points and an accepted final return; no trust-region trials.');
+details.trace_iteration_definition='Number of observed changes of the accepted point; not trust-region trial attempts.';
+details.halpern_safeguard=false; details.acceptance_mode='gn_native_trust_region';
 result = struct('method','GN','factors',{factors},'trace',trace, ...
     'metrics',metrics,'status',stop_reason,'runtime',runtime, ...
     'validation_time',validation_time,'work',work,'details',details);
+method_spec=r4_method_spec('GN');
+result.method_family=method_spec.family; result.method_history=method_spec.history;
+result.method_canonical_id=method_spec.canonical_id; result.method_spec=method_spec;
+result.halpern_safeguard=false; result.acceptance_mode='gn_native_trust_region';
 
     function [U,output] = algorithm_bridge(F,dF,Ustart,options)
         if ~isstruct(dF) || ~isfield(dF,'JHF') || ~isfield(dF,'JHJx')
@@ -246,6 +255,9 @@ result = struct('method','GN','factors',{factors},'trace',trace, ...
         trace.F(end+1,1) = F;
         trace.fit(end+1,1) = fit;
         trace.kkt_rel(end+1,1) = kkt;
+        trace.iter(end+1,1) = accepted_changes;
+        trace.is_accepted(end+1,1) = true;
+        if opts.store_trace_factors, trace.x(:,end+1)=last_x; end
     end
 
     function kkt = projected_kkt(x,g)

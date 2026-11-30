@@ -1,20 +1,25 @@
-function report = r4_dependencies(methods, strict)
+function report = r4_dependencies(methods, strict, legacy_history)
 %R4_DEPENDENCIES Inspect external engines; never silently skip a baseline.
 % report = r4_dependencies({'L-BFGS-B','GN'}) is read-only.
 % r4_dependencies(methods,true) raises a descriptive error if any are absent.
 if nargin < 1 || isempty(methods)
-    methods = {'AHALS','HER','HFB','L-BFGS-B','GN'};
+    methods = r4_method_ids();
 end
 if nargin < 2, strict = false; end
-if ischar(methods), methods = {methods}; end
-if ~iscell(methods), error('R4:Methods','methods must be a cell of names.'); end
+if nargin < 3, legacy_history='BF'; end
+specs=r4_method_specs(methods,legacy_history);
+methods={specs.id};
 report = struct('requested',{methods},'methods',[], 'missing',{{}}, ...
-    'all_available',true,'matlab_version',version,'platform',computer);
-items = repmat(struct('name','','available',false,'paths',struct,'note',''), ...
+    'all_available',true,'matlab_version',version,'platform',computer,'method_specs',specs);
+items = repmat(struct('name','','family','','history','','canonical_id','', ...
+    'available',false,'paths',struct,'note',''), ...
     1,numel(methods));
 for k = 1:numel(methods)
-    name = upper(methods{k});
+    name = specs(k).family;
     items(k).name = methods{k};
+    items(k).family=specs(k).family;
+    items(k).history=specs(k).history;
+    items(k).canonical_id=specs(k).canonical_id;
     switch name
         case {'AHALS','HER','HFB','HC','HA','HFA'}
             items(k).paths.runner = which('r4_run_block');

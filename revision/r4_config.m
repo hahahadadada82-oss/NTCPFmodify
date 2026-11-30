@@ -4,7 +4,7 @@ function cfg = r4_config(suite)
 if nargin == 0, suite = 'smoke'; end
 cfg.suite = char(suite);
 cfg.seed = 35512;
-cfg.methods = {'AHALS','HER','HFB','L-BFGS-B','GN'};
+cfg.methods = r4_method_ids();
 cfg.datasets = 20;
 cfg.starts = 20;
 cfg.max_time = 60;
@@ -12,10 +12,12 @@ cfg.max_iters = 5000;
 cfg.inner_iters = 1000;
 cfg.inner_tolerance = 0.1; % ratio of Frobenius norms, not squared norms
 cfg.check_interval = 5;
-cfg.history = 'BF'; % previous operator output; AF = previous updated feasible iterate
+cfg.halpern_safeguard = false; % formal tau runs accept every Halpern update directly
+cfg.history = 'BF'; % legacy bare-name fallback; explicit method IDs override it
 cfg.xi = 1e-10;
 cfg.normalize_data = true;
-cfg.trace_objective = true; % diagnostic costs included in wall time
+cfg.trace_objective = true; % observation only when unchecked; logging costs stay in runtime
+cfg.store_trace_factors = false; % accepted snapshots only for a separate median study
 cfg.gtol = 1e-8;
 cfg.ftol = 1e-14;
 cfg.xtol = 1e-10;
@@ -53,7 +55,7 @@ switch lower(char(suite))
     case 'ablation'
         cfg.cases = cfg.cases(1:2);
         cfg.datasets = 5; cfg.starts = 10;
-        cfg.methods = {'AHALS','HC','HA','HFA','HFB','HER'};
+        cfg.methods = cfg.methods(1:10); % all internal BF/AF variants, no E/R copies
     otherwise
         error('r4_config:Suite','Unknown suite: %s',suite);
 end

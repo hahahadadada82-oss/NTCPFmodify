@@ -13,7 +13,7 @@ problem = r4_problem(Y,2,1e-4);
 U0 = {rand(4,2),rand(5,2),rand(3,2)};
 initial = r4_metrics(U0,problem);
 opts = struct('max_iters',60,'max_time',10,'gtol',1e-9, ...
-    'ftol',1e-14,'xtol',1e-12,'trace',true);
+    'ftol',1e-14,'xtol',1e-12,'trace',true,'store_trace_factors',true);
 report = struct;
 for k = 1:numel(methods)
     switch upper(methods{k})
@@ -31,13 +31,14 @@ for k = 1:numel(methods)
     assert(all(diff(result.trace.t)>=0) && result.trace.t(1)==0);
     assert(numel(result.trace.t)==numel(result.trace.F));
     assert(numel(result.trace.F)==numel(result.trace.fit));
+    trace_check=r4_check_trace_factors(result,problem,U0);
     % Every logged value is an accepted/current point. Both official
     % engines use descent globalization on this common objective.
     assert(all(diff(result.trace.F)<=1e-9*max(1,initial.objective)), ...
         'A trial point appears in the accepted-iterate trace.');
     assert(abs(result.metrics.objective-result.trace.F(end))<1e-12);
     report.(name) = struct('metrics',result.metrics,'status',result.status, ...
-        'runtime',result.runtime,'iterations',result.work.iterations);
+        'runtime',result.runtime,'iterations',result.work.iterations,'trace_check',trace_check);
 end
 report.passed = true;
 disp(report);

@@ -108,6 +108,25 @@ b = r4_run_tensorlab_gn(problem,U0,opts);
 
 `result` contains factors, accepted/current-iterate traces, final metrics, status, runtime, validation time, work counts and native solver details. `trace.F` is the regularized objective; `trace.fit` is the unregularized **half squared** residual. Both traces include the common initial point. Setting `trace=false` retains only initial and final entries; those runs are unsuitable for detailed time-to-target profiles.
 
+For a separately timed median diagnostic, set `store_trace_factors=true`
+(default false). `trace.x` then stores one `r4_pack` vector per accepted trace
+record. `trace.iter` stores the official completed-iteration counter for
+L-BFGS-B or the observed accepted-point-change count for GN; trial evaluations
+are excluded. `trace.is_accepted` explicitly marks every exposed record.
+The initial and repeated final snapshots are included. Snapshot allocation
+and copying are part of this diagnostic run's runtime; independent final
+validation remains in `validation_time`. This switch performs no truth
+matching or extra KKT computations. It leaves the native solver updates and
+the full timing batch's default storage unchanged.
+
+The formal runner now resolves twelve explicit method IDs using
+`r4_method_spec`/`r4_method_specs`; these two external engines retain their
+`L-BFGS-B` and `GN` IDs. Every result includes resolved method metadata. See
+`../README.md` for the eight actual BF/AF Halpern configurations.
+The main Halpern-only `halpern_safeguard=false` flag does not disable either
+external optimizer's native acceptance strategy. Their result/details
+metadata use `lbfgsb_native` and `gn_native_trust_region`, respectively.
+
 ## 4. Accuracy and timing conventions
 
 All adapters report the common unit-step projected-gradient mapping

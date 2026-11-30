@@ -10,16 +10,17 @@ if cfg.xi==0
     warning('run_reviewer4:Unregularized', ...
         'xi=0: empirical unregularized study; the positive-xi compactness theorem does not apply.');
 end
-% Fail before starting a long experiment if a requested baseline is absent.
-for s=1:numel(cfg.methods)
-    if strcmp(cfg.methods{s},'L-BFGS-B') && exist('lbfgsb_wrapper','file')~=3
-        error('run_reviewer4:LBFGSB','Compile official lbfgsb_wrapper MEX; see revision/baselines/README.md.');
-    end
-    if strcmp(cfg.methods{s},'GN') && ...
-            (exist('cpd_nls','file')~=2 || exist('nlsb_gndl','file')~=2)
-        error('run_reviewer4:Tensorlab','Add a licensed Tensorlab installation; see revision/baselines/README.md.');
-    end
-end
+% Resolve every ID once; an explicit BF/AF ID overrides the legacy fallback.
+if ~isfield(cfg,'history'), cfg.history='BF'; end
+if ~isfield(cfg,'halpern_safeguard'), cfg.halpern_safeguard=false; end
+flag=cfg.halpern_safeguard;
+assert(isscalar(flag) && (islogical(flag) || ...
+    (isnumeric(flag) && isreal(flag) && any(flag==[0,1]))), ...
+    'R4:SafeguardFlag','halpern_safeguard must be scalar true or false.');
+cfg.halpern_safeguard=logical(flag);
+method_specs=r4_method_specs(cfg.methods,cfg.history);
+cfg.methods={method_specs.id}; cfg.method_specs=method_specs;
+r4_dependencies(cfg.methods,true,cfg.history);
 if isempty(cfg.output_dir)
     cfg.output_dir=fullfile(root,'revision','results', ...
         [cfg.suite,'_',datestr(now,'yyyymmdd_HHMMSS')]);
@@ -44,7 +45,7 @@ else
     environment.lbfgsb=which('lbfgsb_wrapper');
     environment.tensorlab=which('cpd_nls');
     environment.created=datestr(now,30);
-    save(manifest,'cfg','signature','source_signature','environment');
+    save(manifest,'cfg','signature','source_signature','environment','method_specs');
 end
 for c=1:numel(cfg.cases)
     spec=cfg.cases(c);
@@ -72,20 +73,27 @@ for c=1:numel(cfg.cases)
             order=randperm(numel(cfg.methods));
             for k=order
                 method=cfg.methods{k};
+                method_spec=method_specs(k);
+                method_cfg=cfg;
+                if method_spec.is_halpern, method_cfg.history=method_spec.history; end
                 id=sprintf('c%02d_d%03d_i%03d',spec.id,d,j);
                 filename=fullfile(outdir,'runs',[id,'_',regexprep(method,'[^a-zA-Z0-9]','_'),'.mat']);
                 if cfg.resume && exist(filename,'file'), continue; end
                 fprintf('%s | %s\n',id,method);
-                switch method
+                switch method_spec.family
                     case 'L-BFGS-B'
-                        result=r4_run_lbfgsb(problem,U0,cfg);
+                        result=r4_run_lbfgsb(problem,U0,method_cfg);
                     case 'GN'
-                        result=r4_run_tensorlab_gn(problem,U0,cfg);
+                        result=r4_run_tensorlab_gn(problem,U0,method_cfg);
                     otherwise
-                        result=r4_run_block(problem,U0,cfg,method);
+                        result=r4_run_block(problem,U0,method_cfg,method);
                 end
                 result.problem_id=id;
                 result.method=method;
+                result.method_family=method_spec.family;
+                result.method_history=method_spec.history;
+                result.method_canonical_id=method_spec.canonical_id;
+                result.method_spec=method_spec;
                 result.class_id=spec.id;
                 result.dataset=d;
                 result.start=j;

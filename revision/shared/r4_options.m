@@ -6,7 +6,7 @@ if ~isstruct(opts) || ~isscalar(opts)
 end
 defaults = struct('max_iters',5000,'max_time',60,'gtol',1e-8, ...
     'ftol',1e-14,'xtol',1e-10,'trace',true,'lbfgs_memory',10, ...
-    'cg_max_iters',15,'cg_tol',1e-6);
+    'cg_max_iters',15,'cg_tol',1e-6,'store_trace_factors',false);
 names = fieldnames(defaults);
 for k = 1:numel(names)
     if ~isfield(opts,names{k}), opts.(names{k}) = defaults.(names{k}); end
@@ -45,4 +45,10 @@ if ~(isscalar(opts.trace) && (islogical(opts.trace) || ...
     error('R4:Options','trace must be scalar true or false.');
 end
 opts.trace = logical(opts.trace);
+value=opts.store_trace_factors;
+if ~(isscalar(value) && (islogical(value) || ...
+        (isnumeric(value) && isreal(value) && any(value==[0,1]))))
+    error('R4:Options','store_trace_factors must be scalar true or false.');
+end
+opts.store_trace_factors=logical(value);
 end

@@ -5,8 +5,8 @@ function [beta,U_newproj,info] = halpernstep(i,U0,U_old,U_oldproj,U_new,stepmeth
 % These names describe HISTORY, not different current-point projections.
 % The old modify argument accepts only N/NONE. E/R now produce an explicit
 % error rather than silently relabelling a removed published variant.
-% BASE returns beta=0. HC/HFA/HFB are the active coefficient choices;
-% HA is retained for explicit compatibility experiments.
+% BASE returns beta=0. HC/HA/HFA/HFB are the four formal coefficient choices.
+% HC follows a prescribed iteration-dependent sequence independent of history.
 % Numerically singular or nonfinite coefficient calculations fall back to
 % beta=0 (the feasible HALS step). No [0,1] clipping is otherwise applied.
 

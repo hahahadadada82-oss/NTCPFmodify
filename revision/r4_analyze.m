@@ -1,9 +1,17 @@
-function summary = r4_analyze(outdir)
-% Export raw quality, common-target timing, profiles and median/IQR curves.
+function summary = r4_analyze(outdir,plot_class_medians)
+% Export raw quality, common-target timing, and performance profiles.
+% Stage one does not run or plot the later selected-method median experiment.
+% The legacy class-wide median display is available only by explicit opt-in.
 % Last available iterate is held after native termination (explicitly stated
 % in figure captions); this is not an assertion that the solver kept running.
+if nargin<2, plot_class_medians=false; end
+assert(isscalar(plot_class_medians) && (islogical(plot_class_medians) || ...
+    (isnumeric(plot_class_medians) && isreal(plot_class_medians) && any(plot_class_medians==[0,1]))), ...
+    'plot_class_medians must be scalar true or false.');
 r4_setup();
 manifest=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=manifest.cfg;
+legacy_history='BF'; if isfield(cfg,'history'), legacy_history=cfg.history; end
+method_specs=r4_method_specs(cfg.methods,legacy_history);
 files=dir(fullfile(outdir,'runs','*.mat'));
 files=files(~contains({files.name},'.partial.'));
 assert(~isempty(files),'No saved runs in this output directory.');
@@ -11,8 +19,27 @@ runs=cell(numel(files),1); rows=struct([]);
 for k=1:numel(files)
     loaded=load(fullfile(files(k).folder,files(k).name),'result');
     r=loaded.result; runs{k}=r;
+    resolved=r4_method_spec(r.method,legacy_history);
+    if isfield(r,'method_family') && isfield(r,'method_history')
+        assert(strcmp(r.method_family,resolved.family) && strcmp(r.method_history,resolved.history), ...
+            'Saved method metadata disagrees with the method ID: %s.',files(k).name);
+    elseif resolved.is_halpern && ~resolved.legacy_alias
+        error('r4_analyze:MethodMetadata','Explicit BF/AF result lacks execution metadata: %s.',files(k).name);
+    end
+    if resolved.is_halpern && isfield(cfg,'halpern_safeguard')
+        expected_mode='halpern_unchecked';
+        if cfg.halpern_safeguard, expected_mode='halpern_periodic_safeguard'; end
+        assert(isfield(r,'halpern_safeguard') && isfield(r,'acceptance_mode') && ...
+            isequal(r.halpern_safeguard,logical(cfg.halpern_safeguard)) && ...
+            strcmp(r.acceptance_mode,expected_mode), ...
+            'Saved Halpern acceptance mechanism disagrees with the manifest: %s.',files(k).name);
+    end
     row.problem=r.problem_id; row.class_id=r.class_id;
     row.dataset=r.dataset; row.start=r.start; row.method=r.method;
+    row.method_family=resolved.family; row.method_history=resolved.history;
+    row.halpern_safeguard=NaN; row.acceptance_mode='legacy_unspecified';
+    if isfield(r,'halpern_safeguard'), row.halpern_safeguard=double(r.halpern_safeguard); end
+    if isfield(r,'acceptance_mode'), row.acceptance_mode=r.acceptance_mode; end
     row.runtime=r.runtime; row.objective=r.metrics.objective;
     row.budget_overrun=max(0,r.runtime-cfg.max_time);
     available=find(r.trace.t<=cfg.max_time & isfinite(r.trace.F));
@@ -108,19 +135,23 @@ for p=1:numel(ids)
 end
 [tau,rho,ratios]=r4_performance_profile(costs);
 save(fullfile(outdir,'performance_profile.mat'),'ids','methods','costs', ...
-    'targets','best','initial_gap','no_observed_progress','tau','rho','ratios');
+    'targets','best','initial_gap','no_observed_progress','tau','rho','ratios','method_specs');
 costtable=array2table(costs,'VariableNames',matlab.lang.makeValidName(methods));
 costtable.problem=ids;
 costtable.target=targets;
 costtable.initial_gap=initial_gap;
 costtable.no_observed_progress=no_observed_progress;
 writetable(costtable,fullfile(outdir,'time_to_common_target.csv'));
-fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,17.5,11]);
+fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,20,13]);
 ax=axes(fig); hold(ax,'on');
-for s=1:numel(methods), stairs(ax,tau,rho(:,s),'LineWidth',1.6); end
+for s=1:numel(methods)
+    style=r4_method_style(methods{s},legacy_history);
+    stairs(ax,tau,rho(:,s),'LineWidth',1.6,'Color',style.color,'LineStyle',style.line_style);
+end
 set(ax,'XScale','log','FontSize',10); grid(ax,'on'); ylim(ax,[0,1.02]);
 xlabel(ax,'Time ratio \tau'); ylabel(ax,'Fraction reaching the common target');
-legend(ax,methods,'Location','southeast','Interpreter','none');
+legend(ax,methods,'Location','southoutside','NumColumns',min(4,numel(methods)), ...
+    'FontSize',9,'Interpreter','none');
 title(ax,sprintf('Target %.0e; %d complete paired problems',cfg.gap_fraction,numel(ids)));
 print(fig,fullfile(outdir,'performance_profile.pdf'),'-dpdf','-bestfit'); close(fig);
 % Report spread as well as a median: aggregate final quality by class/method.
@@ -152,7 +183,7 @@ for c=reshape(classes,1,[])
             aggregates(a).noiseless_fit_success_fraction=NaN;
         end
     end
-    median_plot(runs,methods,c,cfg,outdir);
+    if plot_class_medians, median_plot(runs,methods,c,cfg,outdir); end
 end
 writetable(struct2table(aggregates),fullfile(outdir,'quality_summary.csv'));
 fprintf('Wrote quality tables and profiles to %s\n',outdir);
@@ -160,8 +191,9 @@ end
 
 function median_plot(runs,methods,class_id,cfg,outdir)
 gridt=linspace(0,cfg.max_time,301);
-fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,17.5,11]);
-ax=axes(fig); hold(ax,'on'); colors=lines(numel(methods));
+fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,20,13]);
+ax=axes(fig); hold(ax,'on');
+legacy_history='BF'; if isfield(cfg,'history'), legacy_history=cfg.history; end
 allclass=find(cellfun(@(r) r.class_id==class_id,runs));
 for s=1:numel(methods)
     selected=allclass(cellfun(@(r) strcmp(r.method,methods{s}),runs(allclass)));
@@ -198,14 +230,17 @@ for s=1:numel(methods)
         q1(j)=percentile(curves(:,j),0.25); q3(j)=percentile(curves(:,j),0.75);
     end
     floorvalue=1e-14;
+    style=r4_method_style(methods{s},legacy_history);
     fill(ax,[gridt,fliplr(gridt)],[max(q1,floorvalue),fliplr(max(q3,floorvalue))], ...
-        colors(s,:),'FaceAlpha',0.12,'EdgeColor','none','HandleVisibility','off');
-    plot(ax,gridt,max(med,floorvalue),'LineWidth',1.6,'Color',colors(s,:), ...
+        style.color,'FaceAlpha',0.07,'EdgeColor','none','HandleVisibility','off');
+    plot(ax,gridt,max(med,floorvalue),'LineWidth',1.6,'Color',style.color, ...
+        'LineStyle',style.line_style, ...
         'DisplayName',methods{s});
 end
 set(ax,'YScale','log','FontSize',10); grid(ax,'on');
 xlabel(ax,'Elapsed time (s)'); ylabel(ax,'Normalized gap to best observed reference');
-legend(ax,'show','Location','northeast','Interpreter','none');
+legend(ax,'show','Location','southoutside','NumColumns',min(4,numel(methods)), ...
+    'FontSize',9,'Interpreter','none');
 title(ax,sprintf('Class %d: median and interquartile range',class_id));
 print(fig,fullfile(outdir,sprintf('class_%02d_median_gap.pdf',class_id)),'-dpdf','-bestfit');
 close(fig);
