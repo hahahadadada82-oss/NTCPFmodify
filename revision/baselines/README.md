@@ -98,16 +98,19 @@ r4_check_external({'L-BFGS-B'});       % compiled official MEX required
 r4_check_external({'GN'});            % licensed Tensorlab required
 r4_check_external();                  % both required; no silent skipping
 r4_smoke_test(true);                  % also check the block-method integration
+r4_check_stopping(true);              % common stopping/budget modes; all twelve engines required
 ```
 
 The GN external check also runs `r4_check_gn_product` before invoking Tensorlab. This checks the matrix-free product against an independently formed Jacobian on small problems, including zero columns and the regularization term. It is a derivative check, not a benchmark result.
+
+Run `r4_check_stopping(true)` before starting the fresh Stage 1 batch. It checks the common formula's edge cases and exercises both a positive shared tolerance and budget-only mode with all twelve actual solver configurations. It requires both installed external engines; this tiny correctness check is not a timing comparison.
 
 An individual run uses the same interface for either engine:
 
 ```matlab
 problem = r4_problem(Y,rank,xi);
-opts = struct('max_iters',5000,'max_time',60,'gtol',1e-8, ...
-              'ftol',1e-14,'xtol',1e-10,'trace',true);
+opts = struct('max_iters',5000,'max_time',60, ...
+              'stop_tolerance',1e-6,'trace',true);
 a = r4_run_lbfgsb(problem,U0,opts);
 b = r4_run_tensorlab_gn(problem,U0,opts);
 ```
@@ -142,7 +145,11 @@ G(U)=x-\max(0,x-\nabla F(x)),\qquad
 \mathrm{kkt\_rel}=\|G(U)\|_2/\max(1,\|x\|_2),\quad x=\mathrm{pack}(U).
 \]
 
-The common `gtol` is checked at accepted iterates. Native objective/step termination can occur before that target, and is reported as `objective_tolerance` or `step_tolerance`, not as a successful KKT solve. The native relative-change definitions differ: L-BFGS-B scales objective decrease by `max(1,abs(F_old),abs(F_new))`; Tensorlab scales it by the initial objective. Tensorlab's native step criterion divides by the current factor norm. Exact definitions and native return information are saved in `details`. Solver success and performance profiles must be based on common reported quality targets, not native status strings.
+All twelve methods use the same paper Eq. (51) test through `ntcpf_stopping_test`: the maximum of `abs(fit_new-fit_old)/fit_new` and every factor's `norm(U_new-U_old,'fro')/norm(U_new,'fro')` must be at most `stop_tolerance`. The test uses consecutive actual accepted points; trial line-search/trust-region values do not count as iterates. Stage 1 uses `1e-6` for Classes 1/2 and `1e-8` for Classes 3–10, with their common 5000/1000 iteration ceilings and an additional shared 60-second budget. Fit is the unregularized half-squared residual; using the full square gives the same ratio.
+
+The adapters set native objective/step tolerances to zero and apply the shared test themselves. Legacy `gtol`, `ftol`, and `xtol` fields are retained for compatibility, not as separate accuracy-based termination rules. Native machine-level stagnation, line-search failure, and other numerical returns remain reported with their actual reason; they are not relabelled as satisfying the common test. The projected-gradient mapping above remains a diagnostic, and satisfying Eq. (51) does not certify stationarity or optimality. Performance-profile targets and final quality are evaluated separately from the stop reason.
+
+For the selected-method median diagnostic, `rr2_run_median` sets `stop_tolerance=0` for every selected method together and retains the parent time/iteration budgets. This disables the common accuracy test for that diagnostic only. It cannot force an external solver to continue through numerical failure; histories end where the run actually ends and must not be padded or extrapolated.
 
 `runtime` includes the initial common evaluation, optimization, callbacks, logging and accepted final-point processing. One final independent direct-residual/gradient diagnostic is measured separately as `validation_time`. Wall-clock limits are checked at callbacks; a single expensive contraction or native operation can overrun a time limit. Analysis must retain only trace entries within the selected budget and report any overrun.
 

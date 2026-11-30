@@ -33,6 +33,12 @@ for d=1:numel(outdirs)
         end
         row.no_observation_noise=all(r.spec.noise_levels==0);
         row.status=r.status; row.source_directory=outdirs{d};
+        row.stopping_rule='legacy_unspecified'; row.stop_tolerance=NaN;
+        row.stopping_value=NaN; row.stopping_satisfied=false;
+        if isfield(r,'stopping')
+            row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
+            row.stopping_value=r.stopping.max_change; row.stopping_satisfied=r.stopping.satisfied;
+        end
         rows(count)=row; %#ok<AGROW>
     end
 end

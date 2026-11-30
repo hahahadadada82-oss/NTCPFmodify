@@ -11,6 +11,7 @@ function outputs = rr2_plot_accuracy(outdir,dataset_ids,selected_methods)
 % the squared DATA residual. trace.F is never used for fitting curves.
 % Explicit trace.is_accepted takes precedence. Older saved traces are used
 % only with the verified producer metadata described in accepted_mask below.
+% Curves end at the last recorded point; no value is extended after a stop.
 % MATLAB R2021a; no Statistics and Machine Learning Toolbox is required.
 
 if isstring(outdir), assert(isscalar(outdir)); outdir=char(outdir); end
@@ -130,6 +131,7 @@ for k=1:nrun
     row.accepted_policy_source='unverified'; row.trace_issue='';
     row.fit_trace_source='trace.fit'; row.has_relative_direct_trace=false;
     row.accepted_points=0; row.within_budget_points=0; row.invalid_fit_points=0;
+    row.first_observed_time=NaN; row.last_observed_time=NaN;
     row.invalid_snapshot_points=0;
     row.source_file=files(k).name;
     try
@@ -174,17 +176,16 @@ for k=1:nrun
         if isempty(t)
             row.trace_issue='No finite nonnegative accepted data fit within budget.';
         else
+            row.first_observed_time=t(1); row.last_observed_time=t(end);
             [t,ix]=unique(t,'last'); f=f(ix);
             relative=h.relative_residual_direct(ix);
             relative(~isfinite(relative) | relative<0)=NaN;
             if numel(t)==1
-                fit_curves(selected_count,gridt>=t(1))=f(1);
-                relative_direct_curves(selected_count,gridt>=t(1))=relative(1);
+                fit_curves(selected_count,gridt==t(1))=f(1);
+                relative_direct_curves(selected_count,gridt==t(1))=relative(1);
             else
                 fit_curves(selected_count,:)=interp1(t,f,gridt,'previous',NaN);
-                fit_curves(selected_count,gridt>t(end))=f(end);
                 relative_direct_curves(selected_count,:)=interp1(t,relative,gridt,'previous',NaN);
-                relative_direct_curves(selected_count,gridt>t(end))=relative(end);
             end
         end
     catch exception
@@ -253,7 +254,7 @@ for c=reshape(classes,1,[])
         ix=class_ix(local);
         [fq,fn]=column_quantiles(fit_curves(ix,:));
         [rq,rn]=column_quantiles(relative_curves(local,:));
-        line_name=sprintf('%s (n=%d)',methods{s},numel(ix));
+        line_name=sprintf('%s (paired n=%d)',methods{s},numel(ix));
         draw_band(axes_list(1),gridt,fq,method_styles(s),line_name,fit_floor);
         draw_band(axes_list(2),gridt,rq,method_styles(s),line_name,rel_floor);
         for it=1:numel(gridt)
@@ -349,10 +350,12 @@ policy={ ...
     'Success uses final returned points, not strictly budget-limited points; budget overruns and successful overruns are reported separately.', ...
     'Accuracy success is a numerical threshold outcome, not a certificate of local or global optimality.', ...
     'Only finite nonnegative accepted fits with timestamps <= cfg.max_time enter trajectories.', ...
-    'Previous-value interpolation is used; after native stop the last observation is held for display only.', ...
+    'Previous-value interpolation is restricted to each run''s first-to-last recorded timestamps; points outside that observed support remain NaN.', ...
+    'A stopped or failed run is never extended by repeating its final value. A single recorded point contributes only at its own coordinate.', ...
     'No cumulative minimum, optimum subtraction, smoothing, or invented e(k) history is used.', ...
     'Separate recorded-history comparison figures subtract fixed best-observed references, with scope and conventions documented in recorded_history_policy.txt.', ...
-    'Trajectory quantiles use finite available observations; n_fit and n_relative give each time-specific denominator.', ...
+    'Trajectory quantiles use finite available observations; n_fit and n_relative give each time-specific denominator, which can decrease when runs end.', ...
+    'Legend paired n is the total paired-run count, not a claim that all runs contribute at every time; first_observed_time and last_observed_time are saved per run.', ...
     'Final distributions use saved independent direct validation at the returned point, which may follow budget overrun.', ...
     'The saved KKT residual uses the gradient of the regularized objective; data-fitting metrics exclude the ridge term.', ...
     'Final metric ECDF denominators include all complete paired runs, including undefined/nonfinite metrics.', ...

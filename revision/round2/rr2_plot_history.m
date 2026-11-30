@@ -3,6 +3,7 @@ function output = rr2_plot_history(quality,histories,methods,styles,cfg,plotdir)
 % Called by rr2_plot_accuracy. No solver or factor matching is performed.
 % Fixed references use all selected saved starts of the SAME tensor within
 % the budget. They are best-observed values, not optimal objective values.
+% Each trajectory is supported only by its actual recorded axis range.
 fields={'kkt_rel','factor_direction_error','factor_weight_error','factor_error_legacy'};
 coverage=struct([]);
 for k=1:height(quality)
@@ -142,9 +143,11 @@ policy={ ...
     'Legacy e uses only trace.factor_error_legacy; shared-permutation direction and weight errors are displayed separately.', ...
     'Relative change is abs((fit_current-fit_previous)/fit_current) between actual stored accepted records; it is not a per-sweep trace when checkpoints are spaced.', ...
     'When native iteration IDs are available, repeated records of the same returned iteration are compared with the preceding distinct iteration, not with each other.', ...
-    'A zero denominator in relative change remains undefined/infinite; it is not replaced by an arbitrary epsilon.', ...
+    'Relative-fit zero handling matches the common stopping test: zero change over zero current fit gives zero; a positive change over zero gives Inf.', ...
     'Iteration axes use the recorded native solver index; an iteration need not represent equal work across methods.', ...
-    'Previous-value display uses stored records; missing metric values remain gaps. The final stored value is held after a native stop for display only.', ...
+    'Previous-value display is restricted to each run''s recorded axis range; values beyond its final record remain NaN on both time and iteration axes.', ...
+    'Missing/nonfinite metric values remain gaps; stopped or failed runs are never prolonged by repeating the final value.', ...
+    'CSV n_observed records the actual contributing count at every time/iteration coordinate; it can decrease as histories end.', ...
     'Time axes use saved solver timestamps; offline factor/KKT diagnostic computation is not presented as solver time.', ...
     'Only complete selected-method pairs enter trajectory quantiles; fixed references include all selected saved histories in that tensor scope.', ...
     'CSV quantiles retain zeros; log plots place exact zeros at a reported positive display floor.'};
@@ -187,14 +190,20 @@ switch metric
                 previous=0;
                 for k=2:numel(values)
                     if h.iter(k)>h.iter(k-1), previous=k-1; end
-                    if previous>0, values(k)=abs(h.fit(k)-h.fit(previous))/h.fit(k); end
+                    if previous>0, values(k)=relative_fit_change(h.fit(k),h.fit(previous)); end
                 end
             else
-                values(2:end)=abs(diff(h.fit))./h.fit(2:end);
+                values(2:end)=relative_fit_change(h.fit(2:end),h.fit(1:end-1));
             end
         end
     otherwise, values=h.(metric);
 end
+end
+
+function values=relative_fit_change(current,previous)
+change=abs(current-previous);
+values=change./current;
+values(current==0 & change==0)=0;
 end
 
 function values=recorded_previous(x,y,grid,is_iteration)
@@ -204,9 +213,9 @@ x=x(valid); y=y(valid); y(~isfinite(y) | y<0)=NaN;
 if isempty(x) || any(diff(x)<0), return; end
 [x,last]=unique(x,'last'); y=y(last);
 if numel(x)==1
-    values(grid>=x)=y;
+    values(grid==x)=y;
 else
-    values=interp1(x,y,grid,'previous',NaN); values(grid>x(end))=y(end);
+    values=interp1(x,y,grid,'previous',NaN);
 end
 end
 

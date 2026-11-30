@@ -1,9 +1,9 @@
 function [check_record,U_oldproj,V_oldproj,W_oldproj,out] = HalpernBCD(Y,r,check,opt)
 % Revised Halpern/ridge-HALS with a fixed one-pass reference safeguard.
 % check=1: only accepted checkpoints are returned. check=0: empirical mode.
-% trace_objective=false (default) evaluates objectives at checkpoints/endpoints
-% only. true additionally records intermediate candidates using the current
-% last-block cache; these diagnostics are NOT extra accepted checkpoints.
+% With epsilon>0, unsafeguarded runs check the paper stopping rule after
+% every accepted sweep, using the unregularized fit and consecutive factors.
+% trace_objective controls recording; safeguard checks remain separate.
 % All work, including diagnostics and reference sweeps, is in wall-clock time.
 
 if nargin < 3 || isempty(check), check = 0; end
@@ -22,7 +22,9 @@ end
 [F0,f0,current_cache,initial_info] = ntcpf_regobjective(normY2,Y_mode,U,V,W,xi);
 Z = X; F_checkpoint = F0; f_checkpoint = f0; accepted_iteration = 0;
 verified = X; verified_F = F0; verified_f = f0; verified_iteration = 0;
-stop_X = X; stop_F = F0;
+stop_X = X; stop_f = f0;
+[~,stopping] = ntcpf_stopping_test(X,{},f0,[],epsilon);
+verified_stopping = stopping;
 q = settings.check_interval;
 t0 = toc(clock_start);
 
@@ -122,6 +124,7 @@ for i = 1:itermax
     endpoint = mod(i,q)==0 || i==itermax || at_time_limit;
     guarded_checkpoint = check==1 && endpoint;
     observation_checkpoint = check==0 && endpoint;
+    evaluate_accepted = check==0 && (epsilon>0 || settings.trace_objective || endpoint);
     current_F = NaN; current_f = NaN;
     stop_now = false;
 
@@ -129,6 +132,7 @@ for i = 1:itermax
         safeguard_clock = tic;
         num_checks = num_checks+1;
         F_before = F_checkpoint;
+        f_before = f_checkpoint;
         previous_Z = Z;
         [F_candidate,f_candidate,oi,candidate_ok,msg] = checked_objective( ...
             normY2,Y_mode,X,xi,current_cache);
@@ -193,10 +197,11 @@ for i = 1:itermax
         checkpoint_before_f(end+1) = F_before;
         interval_sweeps(end+1) = since_checkpoint;
         since_checkpoint = 0;
-        stop_now = i >= settings.min_iter && stopping_test(X,previous_Z,current_F,F_before,epsilon);
+        [converged,stopping] = ntcpf_stopping_test(X,previous_Z,current_f,f_before,epsilon);
+        stop_now = i >= settings.min_iter && converged;
         safeguard_time = safeguard_time+toc(safeguard_clock);
         checkpoint_t(end+1) = toc(clock_start);
-    elseif observation_checkpoint
+    elseif evaluate_accepted
         [current_F,current_f,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache);
         objective_evaluations = objective_evaluations+1;
         objective_time = objective_time+oi.elapsed_time;
@@ -207,9 +212,11 @@ for i = 1:itermax
             iteration_t(i) = toc(clock_start);
             break;
         end
-        stop_now = i >= settings.min_iter && stopping_test(X,stop_X,current_F,stop_F,epsilon);
-        stop_X = X; stop_F = current_F;
+        [converged,stopping] = ntcpf_stopping_test(X,stop_X,current_f,stop_f,epsilon);
+        stop_now = i >= settings.min_iter && converged;
+        stop_X = X; stop_f = current_f;
         verified = X; verified_F = current_F; verified_f = current_f; verified_iteration = i;
+        verified_stopping = stopping;
     elseif settings.trace_objective
         [current_F,current_f,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache); %#ok<ASGLU>
         objective_evaluations = objective_evaluations+1;
@@ -221,7 +228,7 @@ for i = 1:itermax
         end
     end
 
-    if settings.trace_objective || guarded_checkpoint || observation_checkpoint
+    if settings.trace_objective || guarded_checkpoint || observation_checkpoint || stop_now
         objective_iters(end+1) = i;
         f_trace(end+1) = current_f; F_trace(end+1) = current_F;
         t_trace(end+1) = toc(clock_start);
@@ -251,6 +258,7 @@ else
     if return_verified
         X = verified;
         returned_iteration = verified_iteration;
+        stopping = verified_stopping;
     elseif returned_iteration > verified_iteration
         [F_end,f_end,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache);
         objective_evaluations = objective_evaluations+1;
@@ -258,6 +266,7 @@ else
         direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
         if ok
             final_F = F_end; final_f = f_end;
+            [~,stopping] = ntcpf_stopping_test(X,stop_X,final_f,stop_f,epsilon);
             if isempty(objective_iters) || objective_iters(end) ~= returned_iteration
                 objective_iters(end+1) = returned_iteration;
                 f_trace(end+1) = final_f; F_trace(end+1) = final_F;
@@ -267,6 +276,7 @@ else
             end
         else
             X = verified; returned_iteration = verified_iteration;
+            stopping = verified_stopping;
             status = 'numerical_failure'; failure_message = msg;
         end
     end
@@ -283,14 +293,22 @@ out.objective_is_checkpoint = trace_is_checkpoint;
 out.f0 = f0; out.initial_F = F0; out.t0 = t0;
 out.final_f = final_f; out.final_F = final_F;
 out.f_hat = out.f;
-if numel(F_trace) > 1
-    out.rela_f = abs(diff(F_trace))./max(1,abs(F_trace(1:end-1)));
+if numel(f_trace) > 1
+    fit_change = abs(diff(f_trace));
+    current_fit = f_trace(2:end);
+    out.rela_f = fit_change./current_fit;
+    out.rela_f(current_fit==0 & fit_change==0) = 0;
 else
     out.rela_f = zeros(1,0);
 end
+out.rela_f_definition = 'abs(f_current-f_previous)/f_current between adjacent recorded data fits; 0/0 is zero. Sparse records need not be consecutive sweeps.';
 out.iteration_t = iteration_t(1:last_completed);
 out.iterations = last_completed; out.returned_iteration = returned_iteration;
 out.status = status; out.failure_message = failure_message;
+out.stopping = stopping;
+out.stopping_iteration = returned_iteration;
+out.stopping_check_scope = 'each accepted outer sweep';
+if check==1, out.stopping_check_scope = 'accepted safeguard checkpoints'; end
 out.trace_objective = settings.trace_objective;
 out.check_interval = q; out.checkpoint_iters = checkpoint_iters;
 out.checkpoint_f = checkpoint_f; out.checkpoint_fit = checkpoint_fit;
@@ -335,14 +353,6 @@ end
 
 function value = block_value(A,P,Q,xi)
 value = 0.5*sum(sum((A'*A).*Q))-sum(A(:).*P(:))+0.5*xi*norm(A,'fro')^2;
-end
-
-function yes = stopping_test(X,previous,F,Fprevious,tolerance)
-changes = zeros(1,3);
-for j = 1:3
-    changes(j) = norm(X{j}-previous{j},'fro')/max(1,norm(X{j},'fro'));
-end
-yes = max([abs(F-Fprevious)/max(1,abs(Fprevious)),changes]) < tolerance;
 end
 
 function [F,f,info,ok,message] = checked_objective(normY2,Y_mode,X,xi,cache)

@@ -34,6 +34,13 @@ for k=1:numel(files)
             strcmp(r.acceptance_mode,expected_mode), ...
             'Saved Halpern acceptance mechanism disagrees with the manifest: %s.',files(k).name);
     end
+    if isfield(cfg,'stopping_rule')
+        assert(isfield(r,'stopping') && strcmp(r.stopping.rule,cfg.stopping_rule) && ...
+            r.stopping.tolerance==cfg.stop_tolerance, ...
+            'Saved stopping criterion disagrees with the manifest: %s.',files(k).name);
+        assert(~strcmp(r.status,'stopping_tolerance') || r.stopping.satisfied, ...
+            'A solver was labelled converged without satisfying the common criterion.');
+    end
     row.problem=r.problem_id; row.class_id=r.class_id;
     row.dataset=r.dataset; row.start=r.start; row.method=r.method;
     row.method_family=resolved.family; row.method_history=resolved.history;
@@ -63,6 +70,12 @@ for k=1:numel(files)
     row.objective_evaluations=workvalue(r,'function_evaluations',NaN);
     row.operation_counts_complete=detail(r,'operation_counts_complete',false);
     row.status=r.status;
+    row.stopping_rule='legacy_unspecified'; row.stop_tolerance=NaN;
+    row.stopping_value=NaN; row.stopping_satisfied=false;
+    if isfield(r,'stopping')
+        row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
+        row.stopping_value=r.stopping.max_change; row.stopping_satisfied=r.stopping.satisfied;
+    end
     rows(k)=row; %#ok<AGROW>
 end
 summary=struct2table(rows);

@@ -24,22 +24,23 @@ pending = struct('valid',false,'x',[],'F',NaN,'fit',NaN, ...
     'g',[],'counter',0);
 [initial_F,initial_g,initial_aux] = evaluate(x0);
 initial_kkt = projected_kkt(x0,initial_g);
+[~,stopping] = ntcpf_stopping_test(U0,{},initial_aux.fit,[],opts.stop_tolerance);
 last_F = initial_F; last_fit = initial_aux.fit; last_g = initial_g;
 append_trace(0,initial_F,initial_aux.fit,initial_kkt);
 native_task = NaN; native_iterations = NaN; native_total_iterations = NaN;
 native_f = NaN;
-if initial_kkt <= opts.gtol
-    stop_reason = 'kkt_converged';
-elseif toc(run_timer) >= opts.max_time
+if toc(run_timer) >= opts.max_time
     stop_reason = 'time_limit';
 else
     lower = zeros(size(x0)); upper = inf(size(x0));
     if ispc, bound_type = int32(ones(size(x0)));
     else, bound_type = int64(ones(size(x0))); end
-    % The C library uses factr*eps for its objective-reduction threshold.
-    % pgtol=0 avoids substituting its different infinity-norm criterion for
-    % the explicitly reported common projected-gradient stopping target.
-    factr = opts.ftol/eps;
+    % The paper rule below is the only tolerance accepted as convergence.
+    % Zero native tolerances remove user-selected ftol/gtol targets; the
+    % official engine can still return at exact stagnation or a native
+    % safeguard. Such a return is classified explicitly, not relabelled as
+    % successful convergence to the common paper criterion.
+    factr = 0;
     try
         [native_f,x_returned,native_task,native_iterations,native_total_iterations] = ...
             lbfgsb_wrapper(opts.lbfgs_memory,x0+0,lower,upper,bound_type, ...
@@ -54,20 +55,18 @@ else
                 native_iterations,false);
         end
         if isempty(stop_reason)
-            if projected_kkt(last_x,last_g) <= opts.gtol
-                stop_reason = 'kkt_converged';
-            elseif toc(run_timer) >= opts.max_time
+            if toc(run_timer) >= opts.max_time
                 stop_reason = 'time_limit';
             elseif native_task == 3
                 stop_reason = 'line_search_failure';
             elseif native_task == 22
-                stop_reason = 'objective_tolerance';
+                stop_reason = 'native_stagnation';
             elseif native_iterations >= opts.max_iters
                 stop_reason = 'iteration_limit';
             elseif native_total_iterations >= opts.max_total_iters
                 stop_reason = 'internal_call_limit';
             else
-                stop_reason = 'native_stop';
+                stop_reason = 'native_stop_before_common_tolerance';
             end
         end
     catch exception
@@ -86,7 +85,6 @@ validation_time = toc(validation_clock);
 trace.F(end) = metrics.objective;
 trace.fit(end) = metrics.fit;
 trace.kkt_rel(end) = metrics.kkt_rel;
-if metrics.kkt_rel <= opts.gtol, stop_reason = 'kkt_converged'; end
 if isfinite(native_iterations), work.iterations = native_iterations;
 else, work.iterations = last_iter; end
 work.function_evaluations = work.objective_evals;
@@ -101,15 +99,19 @@ details = struct('engine','official L-BFGS-B-C MEX', ...
     'trace_policy','Accepted points detected from MEX completed-iteration counter; recognition timestamps are conservative.', ...
     'time_limit_policy','Checked at callbacks; an individual native calculation may overrun the wall-clock budget.', ...
     'validation_time',validation_time, ...
-    'native_ftol_definition','(F_old-F_new)/max(1,abs(F_old),abs(F_new)) <= ftol', ...
-    'xtol_definition','norm(x_new-x_old)/max(1,norm(x_old)) <= xtol');
+    'stopping_rule','paper_relative_changes_v1', ...
+    'stop_tolerance',opts.stop_tolerance,'stopping',stopping, ...
+    'native_options',struct('factr',0,'pgtol',0), ...
+    'native_stop_policy','Exact native stagnation and machine safeguards can terminate the engine before the common criterion; these are not reported as stopping_tolerance.', ...
+    'kkt_policy','Projected-gradient values are diagnostics only; gtol, ftol and xtol do not trigger adapter stopping.');
 details.trace_storage=struct('enabled',opts.store_trace_factors, ...
     'overhead_in_runtime',true,'policy','trace.x stores only confirmed accepted points; no line-search trials.');
 details.trace_iteration_definition='Official MEX completed-iteration counter at acceptance recognition.';
 details.halpern_safeguard=false; details.acceptance_mode='lbfgsb_native';
 result = struct('method','L-BFGS-B','factors',{factors},'trace',trace, ...
     'metrics',metrics,'status',stop_reason,'runtime',runtime, ...
-    'validation_time',validation_time,'work',work,'details',details);
+    'validation_time',validation_time,'work',work,'details',details, ...
+    'stopping',stopping);
 method_spec=r4_method_spec('L-BFGS-B');
 result.method_family=method_spec.family; result.method_history=method_spec.history;
 result.method_canonical_id=method_spec.canonical_id; result.method_spec=method_spec;
@@ -157,17 +159,25 @@ result.halpern_safeguard=false; result.acceptance_mode='lbfgsb_native';
 
     function accept(x,F,g,fit,iteration,may_stop)
         changed = ~isequal(x,last_x);
-        relative_step = norm(x-last_x)/max(1,norm(last_x));
+        % A completed-iteration counter advance proves an actual outer
+        % event even if floating-point arithmetic returns the same factors.
+        % A repeated final diagnostic with the same counter is not an event.
+        outer_event = changed || iteration > last_iter;
+        common_stop = false;
+        if outer_event
+            [common_stop,stopping] = ntcpf_stopping_test( ...
+                r4_unpack(x,problem),r4_unpack(last_x,problem), ...
+                fit,last_fit,opts.stop_tolerance);
+        end
         last_x = x; last_F = F; last_g = g; last_fit = fit;
         last_iter = max(last_iter,iteration);
         kkt = projected_kkt(x,g);
         if opts.trace && changed, append_trace(toc(run_timer),F,fit,kkt); end
-        if may_stop && kkt <= opts.gtol
-            stop_reason = 'kkt_converged';
-            error('R4:ControlledStop','Common projected-gradient tolerance reached.');
-        elseif may_stop && changed && relative_step <= opts.xtol
-            stop_reason = 'step_tolerance';
-            error('R4:ControlledStop','Common relative-step tolerance reached.');
+        if common_stop
+            stop_reason = 'stopping_tolerance';
+            if may_stop
+                error('R4:ControlledStop','Common paper stopping criterion reached.');
+            end
         end
     end
 

@@ -6,7 +6,8 @@ if ~isstruct(opts) || ~isscalar(opts)
 end
 defaults = struct('max_iters',5000,'max_time',60,'gtol',1e-8, ...
     'ftol',1e-14,'xtol',1e-10,'trace',true,'lbfgs_memory',10, ...
-    'cg_max_iters',15,'cg_tol',1e-6,'store_trace_factors',false);
+    'cg_max_iters',15,'cg_tol',1e-6,'store_trace_factors',false, ...
+    'stop_tolerance',1e-8);
 names = fieldnames(defaults);
 for k = 1:numel(names)
     if ~isfield(opts,names{k}), opts.(names{k}) = defaults.(names{k}); end
@@ -25,7 +26,9 @@ end
 if opts.max_iters > intmax('int32') || opts.max_total_iters > intmax('int32')
     error('R4:Options','L-BFGS-B iteration budgets must fit in int32.');
 end
-nonnegative = {'gtol','ftol','xtol'};
+% gtol/ftol/xtol are retained for old configuration files, but do not stop
+% the formal adapters. All methods use stop_tolerance and the same helper.
+nonnegative = {'gtol','ftol','xtol','stop_tolerance'};
 for k = 1:numel(nonnegative)
     value = opts.(nonnegative{k});
     if ~(isnumeric(value) && isreal(value) && isscalar(value) && isfinite(value) && value >= 0)

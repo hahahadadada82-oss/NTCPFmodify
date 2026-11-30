@@ -5,6 +5,9 @@ function outdirs = rr2_run_median(main_dirs,selected_methods,output_root)
 % Accepted factors are temporarily recorded, then evaluated offline for the
 % original and new median metrics. This is a diagnostic-timing experiment;
 % its times never replace the twelve-method performance profile.
+% In this diagnostic only, Eq. (51) is disabled for every selected solver.
+% Parent time/iteration budgets remain shared. Native numerical termination
+% remains visible; no method is reported as running past its actual history.
 % Call rr2_plot_accuracy(outdirs{k},1,chosen) after completion.
 
 root=r4_setup();
@@ -45,6 +48,8 @@ for c=1:numel(main_dirs)
     cfg.datasets=1;
     cfg.store_trace_factors=true;
     cfg.trace_objective=true;
+    cfg.stop_tolerance=0;
+    cfg.rr2_stopping_policy='common_budgets_only_median_diagnostic';
     cfg.rr2_family='median_diagnostic';
     cfg.rr2_suite='author_selected_median';
     cfg.suite='author_selected_median';
@@ -68,7 +73,9 @@ for c=1:numel(main_dirs)
             'created',datestr(now,30));
         policy=[ ...
             'Fixed parent dataset 1 and every parent start; the author-selected subset is used unchanged. ', ...
-            'Same Y/U0 and solver parameters; accepted-factor logging enabled for this diagnostic only. ', ...
+            'Same Y/U0, objective, acceptance rules and parent time/iteration budgets. ', ...
+            'Paper Eq. (51) is disabled for ALL selected methods (stop_tolerance=0); parent_cfg retains the original threshold. ', ...
+            'Accepted-factor logging is enabled for this diagnostic; numerical stops remain explicit and histories are not extrapolated. ', ...
             'Offline metrics have separate timing; the twelve-method main profile remains the speed-screening result.'];
         save(manifest_file,'cfg','parent_cfg','parent_dir','selected_methods','signature', ...
             'source_signature','environment','policy');

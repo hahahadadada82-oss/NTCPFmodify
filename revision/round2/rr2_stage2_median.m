@@ -5,11 +5,15 @@
 % You may choose any nonempty distinct subset; three is not enforced.
 % Solver acceptance settings are inherited from stage one, including its
 % disabled Halpern safeguard. This script does not silently enable checks.
+% The median driver disables Eq. (51) for ALL selected methods together,
+% retaining the parent common time budget (default 60 s) and class-specific
+% iteration ceilings.
+% Native numerical termination is recorded; missing histories are not padded.
 helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
 % If stage one used a custom outroot, point this to that main_index.mat.
 main_index_file=fullfile(repo,'revision','results', ...
-    'reviewer4_formal_rerun','main_index.mat');
+    'reviewer4_common_stop_rerun','main_index.mat');
 selected_methods={};
 selection_reason='Author selection after reviewing the full twelve-method tau plot.';
 selection_name='manual_selection_01'; % change this when choosing another subset

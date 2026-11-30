@@ -7,13 +7,18 @@ Reviewer 4：本轮正式重跑执行方案
 
 阶段一只运行12法总tau：AHALS、HER、HC-BF、HC-AF、HA-BF、HA-AF、HFA-BF、HFA-AF、HFB-BF、HFB-AF、L-BFGS-B、GN。原十类各20张量×20共同初值，共4000个配对任务、48,000次求解。rr2_stage1_tau.m输出总tau和原始统计后结束，不选择方法，不调用median，也不顺带生成类median。
 
-八个Halpern变体全部设置halpern_safeguard=false，即check=0：每步采用加速后的可行迭代点，没有interval接受检查、reference sweep或rollback。trace_objective=true只观测并记录目标值，以计算tau达标时间，不参与接受决定；日志计算开销计入runtime。关闭接受检查不等于零函数值计算。脚本保留的check_interval=5只是兼容参数，false模式下不触发“五步检查”。HER自身的restart规则不由这个Halpern开关修改。
+八个Halpern变体全部设置halpern_safeguard=false，即check=0：每步采用加速后的可行迭代点，没有interval接受检查、reference sweep或rollback。trace_objective=true记录目标值，以计算tau达标时间，不参与接受决定；日志计算开销计入runtime。共同停止测试仍使用每次完成迭代的拟合变化。关闭接受检查不等于零函数值计算，也不关闭停止测试。脚本保留的check_interval=5只是兼容参数，false模式下不触发“五步检查”。HER自身的restart规则不由这个Halpern开关修改。
 
 阶段二必须由你另行启动：先查看阶段一的总tau图，再在rr2_stage2_median.m填写selected_methods。允许任意非空、无重复的有效方法子集，不限定数量，不预设名单，不替你排序或选法；空列表会清楚报错并停止。设你选择m种方法，原六个稠密类各dataset1×20原U0，共120m次带真实因子历史的median诊断；例如你选3种才是360次。阶段二默认继承阶段一的halpern_safeguard=false，不自动开启检查。
 
 主实验保持xi=1e-30、原数据尺度、内层(inner_tolerance,inner_iters)=(0.1,500)。BF/AF由每个方法ID分别指定；BF使用前次operator/AHALS输出，AF使用前次已更新的可行迭代点，不是对当前非负AHALS输出重复投影。无观测噪声表示l1=l2=0，与xi无关。HC当前beta_k=1/(k+2)不依赖history，两标签若同轨迹仍保留并如实报告；E/R/N冗余轴仍删除。
 
-类1–2外迭代上限5000，其他类1000，共同60秒预算是本轮显式设置。48,000×60秒名义上限合计800小时，不是实际耗时预测，也未包含数据生成、磁盘和独立验证。先完成依赖和小例子检查，再分批执行。
+主tau恢复原稿式(51)，全部12法共用utils/ntcpf_stopping_test.m，在相邻实际接受点上检验：
+  max{ |fit_k-fit_(k-1)|/fit_k,
+       max_n ||U_k^(n)-U_(k-1)^(n)||_F/||U_k^(n)||_F } <= epsilon_1。
+fit是未加ridge的半平方残差，其相对变化比例与完整平方残差一致。类1–2为epsilon_1=1e-6、外迭代上限5000，其他类为1e-8、1000；拟合变化和所有因子变化都必须满足，不能只检验目标变化。L-BFGS-B/GN不另按旧gtol/ftol/xtol提前停止，native目标/步长容差统一设为0。机器精度停滞、线搜索失败等真实native数值终止另外记录，不算满足式(51)。KKT及绝对残差另作质量诊断，满足式(51)不能证明最优。
+
+共同60秒预算是本轮额外设置，不是原稿给定条件。式(51)、各类迭代上限和时间上限共同适用。48,000×60秒名义上限合计800小时，不是实际耗时预测，也未包含数据生成、磁盘和独立验证。先完成依赖和小例子检查，再分批执行。此次修正默认使用新的reviewer4_common_stop_rerun目录，不混用先前不同停止条件的结果。
 
 后面保留的其他实验仅供你之后单独选择参考，两份stage脚本都不会启动：受控高c两档200m次、真实五配置100m次、按需高精度五类100m次；Table IV只对所选方法中有AHALS内层的b个成员新增80b次严格求解。当前无检查主记录不适用Table III的检查/回退窗口分析，不从它生成该表。
 
@@ -21,11 +26,11 @@ Reviewer 4：本轮正式重跑执行方案
 
 二、一次性设置路径和依赖
 
-先将MATLAB当前目录设为仓库根目录。核心代码与辅助脚本已在同一checkout内；两阶段入口会根据自身位置自动定位repo/helper。默认结果写入仓库内revision/results/reviewer4_formal_rerun，也可在阶段一顶部将outroot改到其他磁盘。正式结果用一个新的空输出目录。
+先将MATLAB当前目录设为仓库根目录。核心代码与辅助脚本已在同一checkout内；两阶段入口会根据自身位置自动定位repo/helper。默认结果写入仓库内revision/results/reviewer4_common_stop_rerun，也可在阶段一顶部将outroot改到其他磁盘。正式结果用一个新的空输出目录。
 
   repo=pwd;  % MATLAB当前目录为仓库根目录
   helper=fullfile(repo,'revision','round2');
-  outroot=fullfile(repo,'revision','results','reviewer4_formal_rerun');
+  outroot=fullfile(repo,'revision','results','reviewer4_common_stop_rerun');
   addpath(fullfile(repo,'revision'));
   r4_setup();
   addpath(helper);
@@ -55,12 +60,15 @@ MATLAB中编译/添加路径：
   r4_dependencies(methods12,true);
   r4_smoke_test(true);
   r4_check_external();
+  r4_check_stopping(true);
+
+新的阶段一正式批次前先通过r4_check_stopping(true)。该小检查核对共同公式的边界情况，并实际调用全部12法，检查正阈值停止与统一预算模式；需要两种外部依赖，不作为论文性能结果。
 
 缺外部依赖时先解决依赖，不把缺失方法悄悄删掉后当12法结果。当前新合成runner不需要Tensor Toolbox；旧档案脚本中的tensor/ktensor另依赖其原工具箱。COIL分类需要Statistics and Machine Learning Toolbox。Tensorlab适配会处理与旧kr函数的路径冲突；不要同时混入多个Tensorlab版本。
 
 三、阶段一：只运行12法总tau，完成后停下看图
 
-revision/round2/rr2_stage1_tau.m会自动定位repo和helper，默认outroot为仓库内revision/results/reviewer4_formal_rerun；需要其他保存位置时，只修改脚本顶部的outroot。从仓库根目录单独运行：
+revision/round2/rr2_stage1_tau.m会自动定位repo和helper，默认outroot为仓库内revision/results/reviewer4_common_stop_rerun；需要其他保存位置时，只修改脚本顶部的outroot。从仓库根目录单独运行：
   run('revision/round2/rr2_stage1_tau.m');
 
 脚本的关键配置与输出为：
@@ -70,14 +78,13 @@ revision/round2/rr2_stage1_tau.m会自动定位repo和helper，默认outroot为�
   mainopts.inner_tolerance=0.1; mainopts.inner_iters=500;
   mainopts.halpern_safeguard=false;
   mainopts.trace_objective=true;
-  mainopts.gtol=1e-8; mainopts.ftol=1e-14; mainopts.xtol=1e-10;
-  mainopts.stop_tolerance=0;
+  % 不全局覆盖stop_tolerance：各类由rr2_config恢复原稿epsilon_1。
   mainopts.gap_fraction=1e-4; mainopts.recovery_threshold=1e-8;
   mainopts.resume=true;
 
-实际主运行调用rr2_run_synthetic('legacy-paper','paper',fullfile(outroot,'main12'),1:10,mainopts)，然后rr2_pool_profiles生成total_tau_twelve_methods/。这里没有覆盖各类max_iters；legacy-paper明确xi=1e-30、normalize_data=false。全部Halpern接受检查关闭，观测日志保留并计时。
+实际主运行调用rr2_run_synthetic('legacy-paper','paper',fullfile(outroot,'main12'),1:10,mainopts)，然后rr2_pool_profiles生成total_tau_twelve_methods/。这里不覆盖各类max_iters和stop_tolerance，分别由rr2_config设置为(5000,1e-6)/(1000,1e-8)；legacy-paper明确xi=1e-30、normalize_data=false。全部Halpern接受检查关闭，共同停止测试保留，日志计时。
 
-脚本保存outroot/main_index.mat，其中包含repo、helper、outroot、methods12、mainopts、main_dirs、main_cfgs、pooled_dir、profile_file，供阶段二读取。总图在total_tau_twelve_methods/pooled_performance_profile.pdf；同目录保留pooled_profile.mat、pooled_time_to_target.csv、pooled_absolute_quality.csv。程序不会根据这些表替你决定下一阶段名单。
+脚本保存outroot/main_index.mat，其中包含repo、helper、outroot、methods12、mainopts、main_dirs、main_cfgs、pooled_dir、profile_file，供阶段二读取。总图在total_tau_twelve_methods/pooled_performance_profile.pdf；同目录保留pooled_profile.mat、pooled_time_to_target.csv、pooled_absolute_quality.csv及逐类记录停止阈值和预算的pooled_stopping_protocol.csv。程序不会根据这些表替你决定下一阶段名单。
 
 可以按类分批执行，但须保留相同配置和完整12法列表。中断后重复相同调用会跳过已经原子保存的结果；不同源码、方法、预算、数据数量或接受模式必须另建目录，不能改manifest绕过检查。不要让两个MATLAB进程同时写同一个类目录。
 
@@ -90,7 +97,7 @@ revision/round2/rr2_stage1_tau.m会自动定位repo和helper，默认outroot为�
 四、阶段二：你手工填写方法后，单独运行median
 
 编辑revision/round2/rr2_stage2_median.m顶部的以下项目，再单独运行该脚本。main_index_file默认对应阶段一的仓库内输出；如果阶段一改过outroot，此处也改为对应main_index.mat。selected_methods初始为空，需要你自己填入上面12个有效ID中的任意非空子集，Halpern必须保留-BF/-AF后缀：
-  main_index_file=fullfile(repo,'revision','results','reviewer4_formal_rerun','main_index.mat');
+  main_index_file=fullfile(repo,'revision','results','reviewer4_common_stop_rerun','main_index.mat');
   selected_methods={};  % 看完tau后填写；空列表会停止，不会代选
   selection_reason='填写你选择这些方法的理由';
   selection_name='manual_selection_01';
@@ -113,7 +120,9 @@ revision/round2/rr2_stage1_tau.m会自动定位repo和helper，默认outroot为�
 
 rr2_record_selection只验证并记录你的选择、理由和来源，不排名、不推荐、不增加方法。selection_name改变时使用新的目录，避免不同名单混用。choice/保存选择记录，runs/保存诊断结果和各类图，selection_dir/median_index.mat保存结果索引。
 
-每类固定dataset 1及其原有20个共同U0。若你选m种方法，六类共120m次诊断；60秒名义预算为2m小时，例如m=3时360次/6小时。runner真实记录接受因子并离线计算旧e、共享排列方向/权重、直接残差及KKT，保存轻量trace。它继承父实验halpern_safeguard=false，每步采用当前加速点，不偷偷开启reference或回退。记录开销计入诊断runtime，离线指标耗时另记，均不替代阶段一总tau的速度数据。
+每类固定dataset 1及其原有20个共同U0。若你选m种方法，六类共120m次诊断；60秒名义预算为2m小时，例如m=3时360次/6小时。median保留独立的固定预算诊断思路：全部所选方法统一stop_tolerance=0，关闭式(51)提前停止，继承共同时间预算（默认60秒）和类1–2/其他类的5000/1000上限；parent_cfg保留主tau原阈值。native数值停止仍如实报告，缺失时间区间不恒值延拓、不补齐到预算末端。
+
+runner真实记录接受因子并离线计算旧e、共享排列方向/权重、直接残差及KKT，保存轻量trace。它继承父实验halpern_safeguard=false，每步采用当前加速点，不偷偷开启reference或回退。记录开销计入诊断runtime，离线指标耗时另记，均不替代阶段一总tau的速度数据。正文和图注须分别说明主tau与median的停止策略。
 
 原f/e gap的时间与迭代median/IQR保留，并增加未平移fit、相对残差、KKT和共享排列因子误差。旧f为完整平方误差，新增fit轴为半平方误差；有fit_direct时优先使用直接值，否则使用trace.fit。旧f/e参考分别固定为该诊断张量、你所选全部方法×20初值、预算内接受记录的最低观察值，不随k改变。缺失history不从终点伪造。
 
@@ -283,9 +292,7 @@ prepare不覆盖已有文件；确认来源相同后，后续续跑直接使用�
   accuracyopts.starts=20;
   accuracyopts.max_time=120;
   accuracyopts.max_iters=10000;
-  accuracyopts.gtol=1e-12;
-  accuracyopts.ftol=0;
-  accuracyopts.xtol=1e-14;
+  accuracyopts.stop_tolerance=0; % 对全部所选方法统一关闭式(51)，保留共同预算。
   accuracy_dirs=rr2_run_synthetic('legacy-paper','paper', ...
       fullfile(optional_root,'higher_accuracy_budget'),[1,3,5,7,9],accuracyopts);
   for j=1:numel(accuracy_dirs)
@@ -295,14 +302,14 @@ prepare不覆盖已有文件；确认来源相同后，后续续跑直接使用�
       rr2_plot_accuracy(accuracy_dirs{j},1);
   end
 
-这一组显式增加预算并收紧gtol/ftol/xtol，目的在于检验可达到精度，不把改善归因于单一参数。inner仍(0.1,500)，xi、尺度和l1/l2均不变。native solver仍可能因自身条件退出，必须保留真实状态；不能预先保证机器精度或假装算法持续运行到时间上限。
+这一组对全部所选方法统一增加时间/迭代预算并关闭式(51)，目的在于检验可达到精度，不把改善归因于单一参数。gtol/ftol/xtol不控制本轮停止。inner仍(0.1,500)，xi、尺度和l1/l2均不变。native solver仍可能因机器精度或数值条件退出，必须保留真实状态且不补齐轨迹；不能预先保证机器精度或假装算法持续运行到时间上限。
 这不是旧r4_config('accuracy')的xi=0研究，也不是第二遍全部20×20实验。它另存结果，与主tau分开报告。
 
 十、两个阶段的边界
 
 阶段一完整12法总tau运行后结束。八个Halpern变体均关闭接受检查，保留目标观测日志和全部12个标签。阶段二只有你看图并填写非空selected_methods后才运行，只比较你实际选择的方法，不限定数量，也不自动追加基线。
 
-median继承父实验无检查模式，保留原指标并增加准确度指标。进一步的真实数据、共线性、内层或精度研究仅是本文件保留的参考调用，不作为stage1后自动启动的任务。当前无检查记录不生成原Table III；开启检查需要另行明确配置和独立结果。
+median继承父实验无接受检查模式，对全部所选方法统一关闭式(51)并保留父预算，保留原指标并增加准确度指标。进一步的真实数据、共线性、内层或精度研究仅是本文件保留的参考调用，不作为stage1后自动启动的任务。当前无检查记录不生成原Table III；开启检查需要另行明确配置和独立结果。
 
 不同手选名单使用不同selection_name；修改接受模式、求解源码或预算须另建结果目录，不用修改manifest混合实验。
 

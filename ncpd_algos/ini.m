@@ -72,7 +72,7 @@ settings.check_interval = option(opt,'check_interval',5);
 positive_integer(settings.check_interval,'check_interval');
 settings.trace_objective = logical_option(opt,'trace_objective',false);
 settings.diagnostic_local = logical_option(opt,'diagnostic_local',false);
-settings.min_iter = option(opt,'min_iter',5);
+settings.min_iter = option(opt,'min_iter',1);
 if ~isscalar(settings.min_iter) || ~isfinite(settings.min_iter) || ...
         settings.min_iter < 0 || settings.min_iter ~= floor(settings.min_iter)
     error('ini:InvalidMinimumIterations','min_iter must be a nonnegative integer.');

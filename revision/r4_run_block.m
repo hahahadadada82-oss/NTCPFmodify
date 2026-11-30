@@ -31,6 +31,9 @@ opt.modify='N'; opt.projchoose='BF';
 if spec.is_halpern, opt.projchoose=spec.history; end
 initial=r4_objective(r4_pack(U0),problem);
 core_offset=toc(run_clock);
+% Apply the same whole-run budget as external adapters: the common initial
+% evaluation and adapter setup already consumed core_offset seconds.
+opt.timemax=max(realmin,opts.max_time-core_offset);
 if strcmp(spec.family,'HER')
     acceptance_mode='her_native_restart';
     [A,B,C,out]=herBCD(problem.Y,problem.rank,opt);
@@ -103,6 +106,10 @@ out.method_canonical_id=spec.canonical_id;
 out.halpern_safeguard=safeguard; out.acceptance_mode=acceptance_mode;
 out.trace_storage=struct('enabled',capture,'overhead_in_runtime',true, ...
     'policy','trace.x contains only trace-aligned accepted factors; final duplicate is the returned state.');
+out.adapter_setup_time=core_offset;
+out.requested_max_time=opts.max_time;
+out.core_time_budget=opt.timemax;
+result.stopping=out.stopping;
 result.details=out;
 result.runtime=toc(run_clock);
 result.trace.t(end)=result.runtime;

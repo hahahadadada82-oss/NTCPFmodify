@@ -14,20 +14,26 @@ Both launchers detect their paths from this checkout:
 
 ```matlab
 % From the repository root, after installing the external solvers:
+addpath('revision'); r4_setup();
+r4_check_stopping(true); % Check the common rule with all twelve real solvers.
 run('revision/round2/rr2_stage1_tau.m');
 % Stop here and inspect the full twelve-method tau plot.
 % Later, edit selected_methods in the second script and run it separately:
 % run('revision/round2/rr2_stage2_median.m');
 ```
 
-Stage 1 disables the Halpern safeguard and finishes after the screening
-outputs. Stage 2 uses only the author's explicit selection, inherits the
-unchecked protocol, and records the original and new accuracy histories.
+Stage 1 disables the Halpern acceptance safeguard, applies the paper's
+Eq. (51) stopping test to all twelve methods, and finishes after the screening
+outputs. Stage 2 uses only the author's explicit selection and records the
+original and new accuracy histories. For that diagnostic, Eq. (51) is disabled
+for every selected method together; the parent time and iteration budgets
+remain in force, as does the unchecked Halpern acceptance protocol.
 The two editable launchers are excluded from the computational source hash;
 their effective settings and selection are saved and checked separately.
-All solver and helper functions remain hashed. Use a new output directory
-when moving from the older external-helper implementation to this integrated
-version; do not relabel old manifests to bypass source checks.
+All solver and helper functions remain hashed. The launchers now default to
+`revision/results/reviewer4_common_stop_rerun`. Use a new output directory
+for this stopping-rule correction; do not relabel old manifests to bypass
+source checks or combine earlier runs that used different stopping tests.
 
 ## What changed
 
@@ -110,6 +116,47 @@ the requested original scale, `xi=1e-30`, and inner setting `(0.1,500)`.
 Observation noise `l1/l2` is independent of xi. The legacy `accuracy` template
 sets xi to zero: do not use it unchanged for a same-xi noiseless comparison.
 
+## Common stopping rule and separate median diagnostic
+
+For the main tau experiment, all twelve methods apply the paper's Eq. (51)
+to consecutive actual accepted iterates:
+
+\[
+\eta_k=\max\left\{
+\frac{|f_k-f_{k-1}|}{f_k},\;
+\max_n\frac{\|U_k^{(n)}-U_{k-1}^{(n)}\|_F}{\|U_k^{(n)}\|_F}
+\right\}\le\epsilon_1,
+\qquad f_k=\tfrac12\|Y-\operatorname{CP}(U_k)\|_F^2.
+\]
+
+The common implementation is `utils/ntcpf_stopping_test.m`. A half-squared
+or full-squared fit gives the same relative-change ratio. Classes 1/2 use
+`stop_tolerance=1e-6` and `max_iters=5000`; Classes 3–10 use `1e-8` and
+`1000`. The shared `max_time=60` seconds is an additional revision budget,
+not a time limit recovered from the paper. Eq. (51), the iteration ceiling,
+or the time ceiling can end a run. This test measures changes of iterates
+and fit; it is not a certificate of stationarity or global optimality.
+
+The external adapters use the same test and set their native objective/step
+tolerances to zero. Legacy `gtol`, `ftol`, and `xtol` configuration fields
+do not introduce additional algorithm-specific accuracy stops. Native
+machine-level stagnation, line-search failure, or numerical termination is
+retained with its actual reason and is not counted as satisfying Eq. (51).
+Projected-gradient residuals and absolute fit remain reported diagnostics.
+
+The later median experiment preserves the original fixed-budget diagnostic
+idea: `rr2_run_median` sets `stop_tolerance=0` for **all selected methods**,
+while retaining the parent time budget (60 seconds by default) and class
+iteration ceilings. It also saves the unmodified `parent_cfg`. Runs may
+still end because of a budget or a native numerical condition. Curves use
+only recorded histories; they are not extended past a run's actual end.
+These diagnostic times do not replace the Stage 1 tau results.
+Before the fresh main batch, `r4_check_stopping(true)` checks the formula's
+edge cases and both common-stop/budget-only modes on tiny problems for all
+twelve methods; both external dependencies must be installed. The pooled
+outputs include `pooled_stopping_protocol.csv`, recording each class's
+tolerance and budgets for review.
+
 ## Requirements
 
 The new synthetic runner uses ordinary dense MATLAB arrays. It does not need
@@ -175,8 +222,14 @@ for c = 1:10
     one = cfg;
     one.cases = cfg.cases(c);
     one.max_iters = 1000;
-    if c <= 2, one.max_iters = 5000; end
-    one.output_dir = fullfile(pwd,'revision','results',sprintf('paper_class_%02d',c));
+    one.stop_tolerance = 1e-8;
+    if c <= 2
+        one.max_iters = 5000;
+        one.stop_tolerance = 1e-6;
+    end
+    one.max_time = 60; % Added common budget, beyond the paper's Eq. (51).
+    one.output_dir = fullfile(pwd,'revision','results', ...
+        'reviewer4_common_stop_rerun',sprintf('paper_class_%02d',c));
     outdir = run_reviewer4(one);
     r4_analyze(outdir);
 end
@@ -186,7 +239,8 @@ The full configuration has 10 classes x 20 generated tensors x 20 shared
 initializations x 12 methods = **48,000 solver runs**. The configured 60-second
 caps sum to 800 hours before generation, validation and disk overhead; this is
 a budget sum, not a runtime prediction. The loop keeps classes in separate
-directories and preserves the two original iteration ceilings.
+directories and preserves the original class-specific stopping tolerances
+and iteration ceilings.
 
 Every completed method/problem run is saved atomically. Repeating the same
 configuration with the same `output_dir` resumes it. The runner rejects a
@@ -207,12 +261,14 @@ cfg.inner_tolerance=0.1; cfg.inner_iters=500;
 cfg.cases=cfg.cases([1,3,5,7,9]); % l1=l2=0; xi stays unchanged
 cfg.datasets=1; cfg.starts=20;
 cfg.max_time=120; cfg.max_iters=10000;
-cfg.gtol=1e-12; cfg.ftol=0; cfg.xtol=1e-14;
+cfg.stop_tolerance=0; % Disable Eq. (51) for all methods in this separate diagnostic.
 cfg.output_dir=fullfile(pwd,'revision','results','higher_accuracy_budget');
 outdir=run_reviewer4(cfg); r4_analyze(outdir);
 ```
 
-This example also uses all twelve methods. The `hard` template retains its
+This example also uses all twelve methods, increases both shared budgets,
+and disables Eq. (51) for all of them. Native numerical termination remains
+visible and does not create a padded history. The `hard` template retains its
 separate rank-10, c=0.95/0.99 design with noiseless/noisy pairs; it is not a
 rank-5 controlled comparison against original Class 1. Construct that study
 from the chosen Class-1 configuration, keeping dimensions, rank, noise and

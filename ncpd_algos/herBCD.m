@@ -8,6 +8,8 @@ function [U,V,W,out] = herBCD(Y,r,opt)
 % out.f/out.fregu ALWAYS describe the actual accepted/stored factors.
 % trace_objective=false records actual objectives only every check_interval
 % iterations and at the endpoint. Surrogate decisions remain per iteration.
+% With epsilon>0, the paper stopping rule is checked at EVERY accepted outer
+% sweep, even when recording is sparse; it uses fit and consecutive factors.
 % No objective/logging time is subtracted from reported wall-clock time.
 
 if nargin < 3 || isempty(opt), opt = struct(); end
@@ -34,7 +36,9 @@ end
 [normY2,Y_mode] = dim_norm_mode(Y);
 [F0,f0,accepted_cache,initial_info] = ntcpf_regobjective(normY2,Y_mode,U,V,W,xi);
 verified = X; verified_F = F0; verified_f = f0; verified_iteration = 0;
-stop_X = X; stop_F = F0;
+stop_X = X; stop_f = f0;
+[~,stopping] = ntcpf_stopping_test(X,{},f0,[],epsilon);
+verified_stopping = stopping;
 t0 = toc(clock_start);
 q = settings.check_interval;
 objective_iters = zeros(1,0); f_trace = zeros(1,0); F_trace = zeros(1,0);
@@ -121,7 +125,7 @@ for i = 1:itermax
     at_time_limit = toc(clock_start) >= timemax;
     observation_checkpoint = mod(i,q)==0 || i==itermax || at_time_limit;
     stop_now = false;
-    if settings.trace_objective || observation_checkpoint
+    if epsilon>0 || settings.trace_objective || observation_checkpoint
         [current_F,current_f,new_cache,oi,ok,msg] = checked_objective( ...
             normY2,Y_mode,X,xi,accepted_cache);
         objective_evaluations = objective_evaluations+1;
@@ -138,15 +142,19 @@ for i = 1:itermax
         end
         accepted_cache = new_cache;
         verified = X; verified_F = current_F; verified_f = current_f; verified_iteration = i;
-        objective_iters(end+1) = i;
-        f_trace(end+1) = current_f; F_trace(end+1) = current_F;
-        t_trace(end+1) = toc(clock_start);
-        trace_is_checkpoint(end+1) = observation_checkpoint;
+        [converged,stopping] = ntcpf_stopping_test(X,stop_X,current_f,stop_f,epsilon);
+        stop_now = i >= settings.min_iter && converged;
+        stop_X = X; stop_f = current_f;
+        verified_stopping = stopping;
+        if settings.trace_objective || observation_checkpoint || stop_now
+            objective_iters(end+1) = i;
+            f_trace(end+1) = current_f; F_trace(end+1) = current_F;
+            t_trace(end+1) = toc(clock_start);
+            trace_is_checkpoint(end+1) = observation_checkpoint;
+        end
         if observation_checkpoint
             checkpoint_iters(end+1) = i; checkpoint_f(end+1) = current_F;
             checkpoint_t(end+1) = toc(clock_start);
-            stop_now = i >= settings.min_iter && stopping_test(X,stop_X,current_F,stop_F,epsilon);
-            stop_X = X; stop_F = current_F;
         end
     end
     if isStore
@@ -166,6 +174,7 @@ returned_iteration = last_completed;
 final_F = verified_F; final_f = verified_f;
 if return_verified
     X = verified; returned_iteration = verified_iteration;
+    stopping = verified_stopping;
 elseif last_completed > verified_iteration
     [F_end,f_end,new_cache,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,accepted_cache); %#ok<ASGLU>
     objective_evaluations = objective_evaluations+1;
@@ -176,6 +185,7 @@ elseif last_completed > verified_iteration
     if oi.extra_mttkrp > 0, extra_mttkrp_iters(end+1) = last_completed; end
     if ok
         final_F = F_end; final_f = f_end;
+        [~,stopping] = ntcpf_stopping_test(X,stop_X,final_f,stop_f,epsilon);
         objective_iters(end+1) = last_completed;
         f_trace(end+1) = final_f; F_trace(end+1) = final_F;
         t_trace(end+1) = toc(clock_start); trace_is_checkpoint(end+1) = true;
@@ -183,6 +193,7 @@ elseif last_completed > verified_iteration
         checkpoint_f(end+1) = final_F; checkpoint_t(end+1) = toc(clock_start);
     else
         X = verified; returned_iteration = verified_iteration;
+        stopping = verified_stopping;
         status = 'numerical_failure'; failure_message = msg;
     end
 end
@@ -196,11 +207,15 @@ out.objective_iters = objective_iters; out.objective_is_checkpoint = trace_is_ch
 out.f0 = f0; out.initial_F = F0; out.t0 = t0;
 out.final_f = final_f; out.final_F = final_F;
 out.f_hat = surrogate(1:last_completed); out.surrogate_iters = 1:last_completed;
-if numel(F_trace) > 1
-    out.rela_f = abs(diff(F_trace))./max(1,abs(F_trace(1:end-1)));
+if numel(f_trace) > 1
+    fit_change = abs(diff(f_trace));
+    current_fit = f_trace(2:end);
+    out.rela_f = fit_change./current_fit;
+    out.rela_f(current_fit==0 & fit_change==0) = 0;
 else
     out.rela_f = zeros(1,0);
 end
+out.rela_f_definition = 'abs(f_current-f_previous)/f_current between adjacent recorded data fits; 0/0 is zero. Sparse records need not be consecutive sweeps.';
 out.beta = beta_used(1:last_completed); out.betamax = betamax_used(1:last_completed);
 out.restart_record = restart_record(1:last_completed);
 out.accepted_extrapolation = accepted_extrapolation(1:last_completed);
@@ -209,6 +224,9 @@ out.num_restart_checks = max(0,last_completed-1);
 out.iteration_t = iteration_t(1:last_completed);
 out.iterations = last_completed; out.returned_iteration = returned_iteration;
 out.status = status; out.failure_message = failure_message;
+out.stopping = stopping;
+out.stopping_iteration = returned_iteration;
+out.stopping_check_scope = 'each accepted outer sweep';
 out.trace_objective = settings.trace_objective; out.check_interval = q;
 out.checkpoint_iters = checkpoint_iters; out.checkpoint_f = checkpoint_f;
 out.checkpoint_t = checkpoint_t;
@@ -240,14 +258,6 @@ if isStore
     out.Wstore = Wstore(:,:,1:returned_iteration);
 end
 out.total_runtime = toc(clock_start);
-end
-
-function yes = stopping_test(X,previous,F,Fprevious,tolerance)
-changes = zeros(1,3);
-for j = 1:3
-    changes(j) = norm(X{j}-previous{j},'fro')/max(1,norm(X{j},'fro'));
-end
-yes = max([abs(F-Fprevious)/max(1,abs(Fprevious)),changes]) < tolerance;
 end
 
 function [F,f,cache,info,ok,message] = checked_objective(normY2,Y_mode,X,xi,cache)
