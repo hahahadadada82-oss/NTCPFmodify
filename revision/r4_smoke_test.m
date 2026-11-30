@@ -1,0 +1,53 @@
+function report = r4_smoke_test(include_external)
+% Small scientific correctness checks; no benchmark performance claims.
+if nargin<1, include_external=false; end
+r4_setup(); rng(35512,'twister');
+U={rand(5,2),rand(6,2),rand(4,2)};
+Y=tensorForm([5,6,4],U{1},U{2},U{3});
+problem=r4_problem(Y,2,1e-4);
+delta=r4_reconstruct(U,problem)-Y;
+assert(norm(delta(:))<1e-12,'Legacy and shared tensor conventions disagree.');
+report.gradients=r4_check_gradients();
+U0={rand(5,2),rand(6,2),rand(4,2)};
+[~,modes]=dim_norm_mode(Y);
+[A,B,C]=BCD_reference_sweep(modes,U0{1},U0{2},U0{3},problem.xi,100);
+m0=r4_metrics(U0,problem); mb=r4_metrics({A,B,C},problem);
+assert(mb.objective<=m0.objective+1e-12,'Reference sweep is not descending.');
+assert(all(A(:)>=0) && all(B(:)>=0) && all(C(:)>=0),'Reference infeasible.');
+% A one-variable ridge NNLS has a known exact answer. This catches the old
+% missing xi*A gradient, rather than merely testing the same formula twice.
+answer=BCD_blkUpdt(0.5,10,2,3,1,0.1);
+assert(abs(answer-1.2)<1e-12,'Ridge HALS update does not solve its column problem.');
+[beta,~]=halpernstep(1,U0{1},U0{1},U0{1},U0{1},'HFB','N','BF');
+assert(isfinite(beta),'Degenerate Halpern coefficient is not safeguarded.');
+cfg=r4_config('smoke'); cfg.max_time=5; cfg.max_iters=20;
+cfg.methods={'AHALS','HER','HFB'};
+for k=1:numel(cfg.methods)
+    method=cfg.methods{k};
+    result=r4_run_block(problem,U0,cfg,method);
+    assert(result.metrics.finite && result.metrics.nonnegative,'Invalid returned solution.');
+    assert(numel(result.trace.t)==numel(result.trace.F),'Trace lengths disagree.');
+    assert(all(diff(result.trace.t)>=0),'Time trace is not monotone.');
+    if strcmp(method,'HFB')
+        values=[m0.objective,result.details.checkpoint_f];
+        assert(all(diff(values)<=1e-10*max(1,m0.objective)), ...
+            'Safeguarded checkpoints are not descending.');
+    end
+    report.(method)=result.metrics;
+end
+[~,rho,ratios]=r4_performance_profile([1,2;Inf,1;Inf,Inf],[1,2,10]);
+assert(abs(rho(end,1)-1/3)<1e-12 && abs(rho(end,2)-2/3)<1e-12, ...
+    'Failed problems were dropped or profiles were forced to one.');
+assert(isinf(ratios(3,1)) && isinf(ratios(3,2)));
+if include_external
+    a=r4_run_lbfgsb(problem,U0,cfg);
+    b=r4_run_tensorlab_gn(problem,U0,cfg);
+    assert(a.metrics.finite && a.metrics.nonnegative);
+    assert(b.metrics.finite && b.metrics.nonnegative);
+    assert(a.metrics.objective<=m0.objective+1e-8);
+    assert(b.metrics.objective<=m0.objective+1e-8);
+    report.LBFGSB=a.metrics; report.GN=b.metrics;
+end
+report.passed=true;
+disp(report);
+end

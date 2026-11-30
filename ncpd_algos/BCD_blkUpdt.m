@@ -1,63 +1,74 @@
-function A = BCD_blkUpdt( xi, A, Q, P, itermax)
-% This code is written by Andersen Man Shun Ang.
-% Perform a block update on block A for BCD and herBCD
-% === INPATS ==============================================================
-% A        : the block variable 
-% Q,P      : coefficients used for updating A
-% itermax  : max number of iterarion for this block update
-% === OUTPUTS =============================================================
-% A
-A  = nnlsHALSupdt_jec(xi, Q,P',A',itermax)';   
-end
+function [A,info] = BCD_blkUpdt(xi,A,Q,P,itermax,inner_tolerance)
+% Based on the repository's HALS routine by Andersen Man Shun Ang.
+% Ridge HALS for 0.5*||M-A*K'||_F^2 + 0.5*xi*||A||_F^2.
+% Q=K'*K and P=M*K are formed ONCE outside this routine. Each sweep
+% updates every column once, in order. A zero column is not revived.
+% inner_tolerance is a RELATIVE NORM tolerance (default 0.1):
+% ||A_m-A_{m-1}||_F <= tol*||A_1-A_0||_F. If squared norms are
+% compared instead, the multiplier must be tol^2, not tol.
+% itermax=1 always performs exactly one full column sweep. This is the
+% fixed reference map; it does not solve the entire factor NNLS exactly.
 
-%%
-function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
-    % Computes an approximate sol of 
-    %           min_{V >= 0} ||M-UV||_F^2 
-    % using cyclic coordinate updates. 
-    % === Input ===============================================================
-    % M  : m-by-n matrix 
-    % U  : m-by-r matrix
-    % V  : r-by-n initialization matrix 
-    %      default: one non-zero entry per column corresponding to the 
-    %      clostest column of U of the corresponding column of M 
-    % maxiter: upper bound on the number of iterations (default=500).
-    %
-    % Remark. M, U and V are not required to be nonnegative. 
-    % === Output ==============================================================
-    % V  : an r-by-n nonnegative matrix \approx argmin_{V >= 0} ||M-UV||_F^2
-    % === Reference ===========================================================
-    % N. Gillis and F. Glineur, Accelerated Multiplicative Updates and 
-    % Hierarchical ALS Algorithms for Nonnegative Matrix Factorization, 
-    % Neural Computation 24 (4): 1085-1105, 2012.
-    if nargin <= 3  maxiter = 1000; end % default 500 iterations
-    
-    r = size(UtU,1); 
-    
-    if nargin <= 2 || isempty(V) 
-      V = pinv(UtU)*UtM; % Least Squares
-      V = max(V,0); 
-      alpha = sum(sum( (UtM).*V ))./sum(sum( (UtU).*(V*V'))); 
-      V = alpha*V; 
+if nargin < 5 || isempty(itermax), itermax = 500; end
+if nargin < 6 || isempty(inner_tolerance), inner_tolerance = 0.1; end
+if ~isscalar(xi) || ~isfinite(xi) || xi < 0
+    error('BCD_blkUpdt:InvalidXi','xi must be finite and nonnegative.');
+end
+if ~isscalar(itermax) || ~isfinite(itermax) || itermax < 1 || itermax ~= floor(itermax)
+    error('BCD_blkUpdt:InvalidIterations','itermax must be a positive integer.');
+end
+if ~isscalar(inner_tolerance) || ~isfinite(inner_tolerance) || ...
+        inner_tolerance < 0 || inner_tolerance >= 1
+    error('BCD_blkUpdt:InvalidTolerance','inner_tolerance must lie in [0,1).');
+end
+r = size(A,2);
+if ~isequal(size(Q),[r,r]) || ~isequal(size(P),size(A)) || ...
+        ~isreal(A) || ~isreal(Q) || ~isreal(P)
+    error('BCD_blkUpdt:InvalidDimensions','Incompatible real HALS arrays.');
+end
+if any(~isfinite(A(:))) || any(~isfinite(Q(:))) || any(~isfinite(P(:)))
+    error('BCD_blkUpdt:NonfiniteInput','HALS input contains a nonfinite value.');
+end
+A = max(A,0);
+first_change = 0;
+change = 0;
+stopped = false;
+for sweep = 1:itermax
+    previous = A;
+    for col = 1:r
+        denominator = Q(col,col) + xi;
+        if denominator <= 0
+            % With xi=0 a genuinely zero K column makes this block flat.
+            % Positive xi, required by the coercivity result, avoids this case.
+            if denominator == 0 && all(Q(:,col)==0) && all(P(:,col)==0)
+                A(:,col) = 0;
+                continue;
+            end
+            error('BCD_blkUpdt:InvalidDiagonal','Nonpositive HALS curvature.');
+        end
+        % The xi*A term is essential. Adding xi ONLY to the denominator
+        % produces a damped unregularized update and has different fixed points.
+        negative_gradient = P(:,col) - A*Q(:,col) - xi*A(:,col);
+        updated = max(0,A(:,col) + negative_gradient/denominator);
+        if any(~isfinite(updated))
+            error('BCD_blkUpdt:NonfiniteUpdate','HALS produced a nonfinite column.');
+        end
+        A(:,col) = updated;
     end
-    
-    % Stopping condition depending on evolution of the iterate V : 
-    % Stop if ||V^{k}-V^{k+1}||_F <= delta * ||V^{0}-V^{1}||_F 
-    % where V^{k} is the kth iterate. 
-    delta = 0.1; % inner loop stopping criterion for A-HALS. 
-    eps0  = 0; 
-    i     = 1; % iteration counter
-    eps   = 1; 
-    while eps >= delta*eps0 && i <= maxiter %Maximum number of iterations
-    nodelta = 0; 
-      for k = 1 : r
-        deltaV = max((UtM(k,:)-UtU(k,:)*V)/(UtU(k,k)+xi),-V(k,:));
-        V(k,:) = V(k,:) + deltaV;
-        nodelta = nodelta + deltaV*deltaV';%used to compute norm(V0-V,'fro')^2;
-        if V(k,:) == 0, V(k,:) = 1e-16*max(V(:)); end % safety procedure
-      end
-      if (i==1)   eps0 = nodelta; end
-      eps = nodelta; 
-    i = i + 1; 
+    change = norm(A-previous,'fro');
+    if ~isfinite(change)
+        error('BCD_blkUpdt:NonfiniteUpdate','HALS step norm is nonfinite.');
     end
-end%EOF
+    if sweep == 1, first_change = change; end
+    if change == 0 || (sweep > 1 && change <= inner_tolerance*first_change)
+        stopped = true;
+        break;
+    end
+end
+info.sweeps = sweep;
+info.column_updates = sweep*r;
+info.inner_tolerance = inner_tolerance;
+info.first_change_norm = first_change;
+info.last_change_norm = change;
+info.stopping_test_met = stopped;
+end

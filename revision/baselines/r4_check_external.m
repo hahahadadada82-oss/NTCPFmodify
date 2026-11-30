@@ -1,0 +1,44 @@
+function report = r4_check_external(methods)
+%R4_CHECK_EXTERNAL Small executable checks of installed external adapters.
+% This is a smoke check, not a timing benchmark or a paper experiment.
+% Both dependencies are required by default; a requested missing engine is
+% an error. Pass {'L-BFGS-B'} or {'GN'} to check one installed engine.
+if nargin < 1, methods = {'L-BFGS-B','GN'}; end
+r4_dependencies(methods,true);
+saved_rng = rng; rng_guard = onCleanup(@()rng(saved_rng)); %#ok<NASGU>
+rng(355124,'twister');
+truth = {rand(4,2),rand(5,2),rand(3,2)};
+Y = r4_reconstruct(truth);
+problem = r4_problem(Y,2,1e-4);
+U0 = {rand(4,2),rand(5,2),rand(3,2)};
+initial = r4_metrics(U0,problem);
+opts = struct('max_iters',60,'max_time',10,'gtol',1e-9, ...
+    'ftol',1e-14,'xtol',1e-12,'trace',true);
+report = struct;
+for k = 1:numel(methods)
+    switch upper(methods{k})
+        case 'L-BFGS-B'
+            result = r4_run_lbfgsb(problem,U0,opts); name = 'LBFGSB';
+        case 'GN'
+            result = r4_run_tensorlab_gn(problem,U0,opts); name = 'GN';
+        otherwise
+            error('R4:Methods','Only external engines are checked here.');
+    end
+    assert(result.metrics.finite && result.metrics.nonnegative, ...
+        'An external solver returned nonfinite or infeasible factors.');
+    assert(result.metrics.objective <= initial.objective+1e-10, ...
+        'An external solver failed to reduce the common objective.');
+    assert(all(diff(result.trace.t)>=0) && result.trace.t(1)==0);
+    assert(numel(result.trace.t)==numel(result.trace.F));
+    assert(numel(result.trace.F)==numel(result.trace.fit));
+    % Every logged value is an accepted/current point. Both official
+    % engines use descent globalization on this common objective.
+    assert(all(diff(result.trace.F)<=1e-9*max(1,initial.objective)), ...
+        'A trial point appears in the accepted-iterate trace.');
+    assert(abs(result.metrics.objective-result.trace.F(end))<1e-12);
+    report.(name) = struct('metrics',result.metrics,'status',result.status, ...
+        'runtime',result.runtime,'iterations',result.work.iterations);
+end
+report.passed = true;
+disp(report);
+end

@@ -1,247 +1,366 @@
 function [check_record,U_oldproj,V_oldproj,W_oldproj,out] = HalpernBCD(Y,r,check,opt)
-% Halpern-accelerated nonnegative CP tensor factorization.
-% Y: dense third-order tensor, r: CP rank.
-% check: 1 enables the periodic safeguard, 0 disables it.
-% opt.check_interval: number of outer iterations between checks (default 5).
+% Revised Halpern/ridge-HALS with a fixed one-pass reference safeguard.
+% check=1: only accepted checkpoints are returned. check=0: empirical mode.
+% trace_objective=false (default) evaluates objectives at checkpoints/endpoints
+% only. true additionally records intermediate candidates using the current
+% last-block cache; these diagnostics are NOT extra accepted checkpoints.
+% All work, including diagnostics and reference sweeps, is in wall-clock time.
 
 if nargin < 3 || isempty(check), check = 0; end
 if nargin < 4 || isempty(opt), opt = struct(); end
-
-if isfield(opt,'check_interval') && ~isempty(opt.check_interval)
-    check_interval = opt.check_interval;
-else
-    check_interval = 5;
+if ~isscalar(check) || ~(check==0 || check==1)
+    error('HalpernBCD:InvalidSafeguard','check must be 0 or 1.');
 end
-if ~isscalar(check_interval) || ~isfinite(check_interval) || ...
-        check_interval < 1 || check_interval ~= floor(check_interval)
-    error('opt.check_interval must be a positive integer.');
-end
-
 clock_start = tic;
-[U_old,V_old,W_old,timemax,itermax,inneritermax,stepmethod,modify, ...
-    projchoose,epsilon,isStore,Ustore,Vstore,Wstore,xi] = ini(opt,r);
-
-U0 = max(U_old,0);
-V0 = max(V_old,0);
-W0 = max(W_old,0);
-U_oldproj = U0;
-V_oldproj = V0;
-W_oldproj = W0;
-U_old_im = U0;
-V_old_im = V0;
-W_old_im = W0;
-
+[U,V,W,timemax,itermax,inneritermax,stepmethod,modify,history, ...
+    epsilon,isStore,Ustore,Vstore,Wstore,xi,settings] = ini(opt,r);
+X = {U,V,W}; anchor = X; previous_operator = X;
+if any([size(U,1),size(V,1),size(W,1)] ~= [size(Y,1),size(Y,2),size(Y,3)])
+    error('HalpernBCD:TensorDimensions','Factor rows must match tensor dimensions.');
+end
 [normY2,Y_mode] = dim_norm_mode(Y);
-
-% The first accepted checkpoint is the initial feasible point.
-Z_U = U0;
-Z_V = V0;
-Z_W = W0;
-F_checkpoint = ntcpf_regobjective(normY2,Y_mode, ...
-            Z_U,Z_V,Z_W,xi);
-f0 = F_checkpoint - 0.5*xi*(norm(U0,'fro')^2 + ...
-    norm(V0,'fro')^2 + norm(W0,'fro')^2);
+[F0,f0,current_cache,initial_info] = ntcpf_regobjective(normY2,Y_mode,U,V,W,xi);
+Z = X; F_checkpoint = F0; f_checkpoint = f0; accepted_iteration = 0;
+verified = X; verified_F = F0; verified_f = f0; verified_iteration = 0;
+stop_X = X; stop_F = F0;
+q = settings.check_interval;
 t0 = toc(clock_start);
 
-% 0 = accelerated endpoint accepted, 1 = reference sweep selected.
-% Record one safeguard decision per checkpoint.
 check_record = zeros(1,0);
-checkpoint_iters = zeros(1,0);
-checkpoint_obj = zeros(1,0);
-reference_obj = zeros(1,0);
-reference_failures = 0;
-partial_interval_discarded = false;
-
-f = zeros(1,itermax);
-fregu = zeros(1,itermax);
-t = zeros(1,itermax);
-rela_f = zeros(1,max(itermax-1,0));
-min_iter = 5;
-last_completed = 0;
+checkpoint_iters = zeros(1,0); checkpoint_f = zeros(1,0);
+checkpoint_fit = zeros(1,0); checkpoint_t = zeros(1,0);
+candidate_f = zeros(1,0); reference_f = zeros(1,0);
+checkpoint_before_f = zeros(1,0); interval_sweeps = zeros(1,0);
+objective_iters = zeros(1,0); f_trace = zeros(1,0); F_trace = zeros(1,0);
+t_trace = zeros(1,0); trace_is_checkpoint = false(1,0);
+iteration_t = zeros(1,itermax); lambda = NaN(itermax,3);
+local_decrease = [];
+if settings.diagnostic_local, local_decrease = NaN(itermax,3); end
+coefficient_fallbacks = 0; coefficient_calls = 0; outside_count = 0;
+fallback_reasons = struct();
+base_mttkrp = 0; reference_mttkrp = 0;
+base_inner_sweeps = 0; reference_inner_sweeps = 0;
+base_column_updates = 0; reference_column_updates = 0;
+extra_mttkrp = 0; num_checks = 0; reference_failures = 0;
+reference_time = 0; safeguard_time = 0; coefficient_time = 0;
+objective_time = initial_info.elapsed_time; diagnostic_local_time = 0;
+direct_reconstructions = initial_info.extra_reconstruction;
+objective_evaluations = 1; diagnostic_objective_failures = 0;
+last_completed = 0; since_checkpoint = 0; partial_interval_discarded = false;
+status = 'iteration_limit'; failure_message = ''; counts_complete = true;
+return_verified = false;
+failed_check = struct();
 
 for i = 1:itermax
     if toc(clock_start) >= timemax
+        status = 'time_limit';
         break;
     end
-
-    % Store the preceding outer iterate.
-    U_before = U_oldproj;
-    V_before = V_oldproj;
-    W_before = W_oldproj;
-
-    % -------- U update --------
-    Qu = (V_oldproj'*V_oldproj).*(W_oldproj'*W_oldproj);
-    Pu = ntcpf_mode_rhs(1,Y_mode, ...
-        U_oldproj,V_oldproj,W_oldproj);
-    U_new_im = BCD_blkUpdt(xi,U_oldproj,Qu,Pu,inneritermax);
-    [beta,U_newproj] = halpernstep(i,U0,U_old_im,U_oldproj, ...
-        U_new_im,stepmethod,modify,projchoose);
-    U_newproj = max(0,(1-beta)*U_newproj + beta*U0);
-
-    % -------- Block V ----------------------------------------------------
-    Qv = (U_newproj'*U_newproj).*(W_oldproj'*W_oldproj);
-    Pv = ntcpf_mode_rhs(2,Y_mode, ...
-        U_newproj,V_oldproj,W_oldproj);
-    V_new_im = BCD_blkUpdt(xi,V_oldproj,Qv,Pv,inneritermax);
-    [beta,V_newproj] = halpernstep(i,V0,V_old_im,V_oldproj, ...
-        V_new_im,stepmethod,modify,projchoose);
-    V_newproj = max(0,(1-beta)*V_newproj + beta*V0);
-
-    % -------- Block W ----------------------------------------------------
-    Qw = (U_newproj'*U_newproj).*(V_newproj'*V_newproj);
-    Pw = ntcpf_mode_rhs(3,Y_mode, ...
-        U_newproj,V_newproj,W_oldproj);
-    W_new_im = BCD_blkUpdt(xi,W_oldproj,Qw,Pw,inneritermax);
-    [beta,W_newproj] = halpernstep(i,W0,W_old_im,W_oldproj, ...
-        W_new_im,stepmethod,modify,projchoose);
-    W_newproj = max(0,(1-beta)*W_newproj + beta*W0);
-
-    % -------- Periodic safeguard after the three block updates --------
-    % Include a final partial interval when an iteration/time cap is hit.
-    checkpoint_due = check == 1 && ...
-        (mod(i,check_interval)==0 || i==itermax || ...
-         toc(clock_start)>=timemax);
-
-    if checkpoint_due
-        F_candidate = ntcpf_regobjective(normY2,Y_mode, ...
-            U_newproj,V_newproj,W_newproj,xi);
-
-        % Start the reference BCD sweep from the last accepted checkpoint.
-        [B_U,B_V,B_W] = BCD_reference_sweep(Y_mode, ...
-            Z_U,Z_V,Z_W,xi,inneritermax);
-        F_reference = ntcpf_regobjective(normY2,Y_mode, ...
-            B_U,B_V,B_W,xi);
-
-        if ~isfinite(F_reference)
-            error('Reference BCD sweep returned a nonfinite objective.');
+    candidate = X;
+    new_operator = previous_operator;
+    try
+        for block = 1:3
+            other = setdiff(1:3,block);
+            Q = (candidate{other(1)}'*candidate{other(1)}).* ...
+                (candidate{other(2)}'*candidate{other(2)});
+            P = ntcpf_mode_rhs(block,Y_mode,candidate{1},candidate{2},candidate{3});
+            base_mttkrp = base_mttkrp+1;
+            [base,inner_info] = BCD_blkUpdt(xi,candidate{block},Q,P, ...
+                inneritermax,settings.inner_tolerance);
+            base_inner_sweeps = base_inner_sweeps+inner_info.sweeps;
+            base_column_updates = base_column_updates+inner_info.column_updates;
+            coeff_clock = tic;
+            [beta,base,coefficient] = halpernstep(i,anchor{block}, ...
+                previous_operator{block},X{block},base,stepmethod,modify,history);
+            if beta == 0
+                accelerated = base;
+            else
+                raw = base+beta*(anchor{block}-base);
+                if any(~isfinite(raw(:)))
+                    beta = 0; accelerated = base;
+                    coefficient.fallback = true;
+                    coefficient.reason = 'nonfinite_combination';
+                    coefficient.outside_unit_interval = false;
+                else
+                    accelerated = max(0,raw);
+                end
+            end
+            coefficient_time = coefficient_time+toc(coeff_clock);
+            coefficient_calls = coefficient_calls+1;
+            lambda(i,block) = beta;
+            if coefficient.fallback
+                coefficient_fallbacks = coefficient_fallbacks+1;
+                reason = coefficient.reason;
+                if ~isfield(fallback_reasons,reason), fallback_reasons.(reason) = 0; end
+                fallback_reasons.(reason) = fallback_reasons.(reason)+1;
+            end
+            outside_count = outside_count+double(coefficient.outside_unit_interval);
+            if settings.diagnostic_local
+                diagnostic_clock = tic;
+                local_decrease(i,block) = block_value(base,P,Q,xi)-block_value(accelerated,P,Q,xi);
+                diagnostic_local_time = diagnostic_local_time+toc(diagnostic_clock);
+            end
+            candidate{block} = accelerated;
+            new_operator{block} = base;
+            if block == 3
+                last_cache = struct('mode',3,'P',P,'Q',Q, ...
+                    'U',candidate{1},'V',candidate{2});
+            end
         end
-        if F_reference > F_checkpoint
-            % Retain the previous checkpoint if the reference objective increases.
-            warning('HalpernBCD:ReferenceNotDescending', ...
-                'Reference sweep increased F. Retaining last checkpoint.');
-            reference_failures = reference_failures + 1;
-            U_newproj = Z_U;
-            V_newproj = Z_V;
-            W_newproj = Z_W;
-            U_new_im = Z_U;
-            V_new_im = Z_V;
-            W_new_im = Z_W;
-            F_reference = F_checkpoint;
-            rolled_back = 1;
-        elseif isfinite(F_candidate) && ...
-                2*F_candidate <= F_checkpoint + F_reference
-            rolled_back = 0;
-        else
-            % Restore the entire reference BCD sweep, not one block.
-            U_newproj = B_U;
-            V_newproj = B_V;
-            W_newproj = B_W;
-            U_new_im = B_U;
-            V_new_im = B_V;
-            W_new_im = B_W;
-            rolled_back = 1;
-        end
-
-        % Commit the newly accepted checkpoint for the next interval.
-        Z_U = U_newproj;
-        Z_V = V_newproj;
-        Z_W = W_newproj;
-        F_checkpoint = ntcpf_regobjective(normY2,Y_mode, ...
-            Z_U,Z_V,Z_W,xi);
-        check_record(end+1) = rolled_back;
-        checkpoint_iters(end+1) = i;
-        checkpoint_obj(end+1) = F_checkpoint;
-        reference_obj(end+1) = F_reference;
+    catch exception
+        if ~numerical_exception(exception), rethrow(exception); end
+        status = 'numerical_failure'; failure_message = exception.message;
+        counts_complete = false;
+        break;
     end
-
-    % Record the current iterate and objective.
-    current_F = ntcpf_regobjective(normY2,Y_mode, ...
-            U_newproj,V_newproj,W_newproj,xi);
-    pen = 0.5*xi*(norm(U_newproj,'fro')^2 + ...
-        norm(V_newproj,'fro')^2 + norm(W_newproj,'fro')^2);
-    f(i) = current_F - pen;
-    fregu(i) = current_F;
-    t(i) = toc(clock_start);
-    if i > 1 && isfinite(fregu(i-1)) && fregu(i-1) ~= 0
-        rela_f(i-1) = abs(fregu(i)-fregu(i-1))/abs(fregu(i-1));
-    end
-
-    a1 = norm(U_newproj-U_before,'fro')/max(1,norm(U_newproj,'fro'));
-    a2 = norm(V_newproj-V_before,'fro')/max(1,norm(V_newproj,'fro'));
-    a3 = norm(W_newproj-W_before,'fro')/max(1,norm(W_newproj,'fro'));
-
-    U_old_im = U_new_im;
-    V_old_im = V_new_im;
-    W_old_im = W_new_im;
-    U_oldproj = U_newproj;
-    V_oldproj = V_newproj;
-    W_oldproj = W_newproj;
+    X = candidate;
+    previous_operator = new_operator;
+    current_cache = last_cache;
     last_completed = i;
+    since_checkpoint = since_checkpoint+1;
+    at_time_limit = toc(clock_start) >= timemax;
+    endpoint = mod(i,q)==0 || i==itermax || at_time_limit;
+    guarded_checkpoint = check==1 && endpoint;
+    observation_checkpoint = check==0 && endpoint;
+    current_F = NaN; current_f = NaN;
+    stop_now = false;
 
-    if isStore == 1
-        Ustore(:,:,i) = U_oldproj;
-        Vstore(:,:,i) = V_oldproj;
-        Wstore(:,:,i) = W_oldproj;
-    end
-
-    if check == 0 && ~isfinite(current_F)
-        warning('HalpernBCD:InvalidObjective', ...
-            'Nonfinite unsafeguarded objective at iteration %d.', i);
-        break;
-    end
-
-    % Check stopping conditions at safeguard checkpoints.
-    if i > min_iter && i > 1 && (check == 0 || checkpoint_due)
-        relchange = abs(fregu(i)-fregu(i-1))/max(1,abs(fregu(i-1)));
-        if max([relchange,a1,a2,a3]) < epsilon
+    if guarded_checkpoint
+        safeguard_clock = tic;
+        num_checks = num_checks+1;
+        F_before = F_checkpoint;
+        previous_Z = Z;
+        [F_candidate,f_candidate,oi,candidate_ok,msg] = checked_objective( ...
+            normY2,Y_mode,X,xi,current_cache);
+        objective_evaluations = objective_evaluations+1;
+        objective_time = objective_time+oi.elapsed_time;
+        direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
+        if ~candidate_ok, diagnostic_objective_failures = diagnostic_objective_failures+1; end
+        reference_clock = tic;
+        reference_ok = true;
+        try
+            [BU,BV,BW,reference_cache,ri] = BCD_reference_sweep( ...
+                Y_mode,Z{1},Z{2},Z{3},xi,inneritermax);
+            B = {BU,BV,BW};
+            reference_mttkrp = reference_mttkrp+ri.mttkrp;
+            reference_inner_sweeps = reference_inner_sweeps+ri.sweeps;
+            reference_column_updates = reference_column_updates+ri.column_updates;
+            [F_reference,f_reference,oi,reference_ok,msg_ref] = checked_objective( ...
+                normY2,Y_mode,B,xi,reference_cache);
+            objective_evaluations = objective_evaluations+1;
+            objective_time = objective_time+oi.elapsed_time;
+            direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
+        catch exception
+            if ~numerical_exception(exception), rethrow(exception); end
+            reference_ok = false; F_reference = Inf; f_reference = Inf;
+            msg_ref = exception.message; counts_complete = false;
+        end
+        reference_time = reference_time+toc(reference_clock);
+        if ~reference_ok || F_reference > F_before
+            reference_failures = reference_failures+1;
+            if ~reference_ok
+                status = 'reference_nonfinite'; failure_message = msg_ref;
+            elseif F_reference-F_before <= 128*eps*max(1,abs(F_before))
+                status = 'reference_roundoff_limit';
+                failure_message = 'Reference objective increased within floating-point resolution; returning the preceding verified checkpoint.';
+            else
+                status = 'reference_increase';
+                failure_message = 'Reference objective increased; returning the preceding verified checkpoint.';
+            end
+            failed_check = struct('iteration',i,'checkpoint_before',F_before, ...
+                'candidate_f',F_candidate,'reference_f',F_reference, ...
+                'interval_sweeps',since_checkpoint);
+            safeguard_time = safeguard_time+toc(safeguard_clock);
+            iteration_t(i) = toc(clock_start);
             break;
         end
+        % Stable arithmetic form of 2*F_candidate <= F_before+F_reference.
+        keep_candidate = candidate_ok && F_candidate <= F_before+0.5*(F_reference-F_before);
+        if keep_candidate
+            current_F = F_candidate; current_f = f_candidate;
+        else
+            X = B; previous_operator = B; current_cache = reference_cache;
+            current_F = F_reference; current_f = f_reference;
+        end
+        Z = X; F_checkpoint = current_F; f_checkpoint = current_f;
+        accepted_iteration = i;
+        check_record(end+1) = double(~keep_candidate);
+        checkpoint_iters(end+1) = i;
+        checkpoint_f(end+1) = current_F;
+        checkpoint_fit(end+1) = current_f;
+        candidate_f(end+1) = F_candidate;
+        reference_f(end+1) = F_reference;
+        checkpoint_before_f(end+1) = F_before;
+        interval_sweeps(end+1) = since_checkpoint;
+        since_checkpoint = 0;
+        stop_now = i >= settings.min_iter && stopping_test(X,previous_Z,current_F,F_before,epsilon);
+        safeguard_time = safeguard_time+toc(safeguard_clock);
+        checkpoint_t(end+1) = toc(clock_start);
+    elseif observation_checkpoint
+        [current_F,current_f,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache);
+        objective_evaluations = objective_evaluations+1;
+        objective_time = objective_time+oi.elapsed_time;
+        direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
+        if ~ok
+            status = 'numerical_failure'; failure_message = msg;
+            return_verified = true;
+            iteration_t(i) = toc(clock_start);
+            break;
+        end
+        stop_now = i >= settings.min_iter && stopping_test(X,stop_X,current_F,stop_F,epsilon);
+        stop_X = X; stop_F = current_F;
+        verified = X; verified_F = current_F; verified_f = current_f; verified_iteration = i;
+    elseif settings.trace_objective
+        [current_F,current_f,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache); %#ok<ASGLU>
+        objective_evaluations = objective_evaluations+1;
+        objective_time = objective_time+oi.elapsed_time;
+        direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
+        if ~ok
+            diagnostic_objective_failures = diagnostic_objective_failures+1;
+            current_F = NaN; current_f = NaN;
+        end
+    end
+
+    if settings.trace_objective || guarded_checkpoint || observation_checkpoint
+        objective_iters(end+1) = i;
+        f_trace(end+1) = current_f; F_trace(end+1) = current_F;
+        t_trace(end+1) = toc(clock_start);
+        trace_is_checkpoint(end+1) = guarded_checkpoint;
+    end
+    if isStore
+        Ustore(:,:,i) = X{1}; Vstore(:,:,i) = X{2}; Wstore(:,:,i) = X{3};
+    end
+    iteration_t(i) = toc(clock_start);
+    if stop_now
+        status = 'stopping_tolerance';
+        break;
+    elseif at_time_limit || toc(clock_start) >= timemax
+        status = 'time_limit';
+        break;
     end
 end
 
-% Return the last accepted checkpoint if the time limit ends mid-interval.
-if check == 1 && last_completed > 0 && ...
-        (isempty(checkpoint_iters) || checkpoint_iters(end) ~= last_completed)
-    U_oldproj = Z_U;
-    V_oldproj = Z_V;
-    W_oldproj = Z_W;
-    partial_interval_discarded = true;
-    % Update the recorded final objective and factors.
-    fregu(last_completed) = F_checkpoint;
-    f(last_completed) = F_checkpoint - 0.5*xi*( ...
-        norm(Z_U,'fro')^2+norm(Z_V,'fro')^2+norm(Z_W,'fro')^2);
-    if last_completed > 1
-        rela_f(last_completed-1) = abs(fregu(last_completed)-fregu(last_completed-1)) / ...
-            max(1,abs(fregu(last_completed-1)));
-    end
-    if isStore == 1
-        Ustore(:,:,last_completed) = Z_U;
-        Vstore(:,:,last_completed) = Z_V;
-        Wstore(:,:,last_completed) = Z_W;
+% No unchecked endpoint is returned from safeguarded mode.
+if check == 1
+    X = Z; final_F = F_checkpoint; final_f = f_checkpoint;
+    returned_iteration = accepted_iteration;
+    partial_interval_discarded = last_completed > accepted_iteration;
+else
+    returned_iteration = last_completed;
+    final_F = verified_F; final_f = verified_f;
+    if return_verified
+        X = verified;
+        returned_iteration = verified_iteration;
+    elseif returned_iteration > verified_iteration
+        [F_end,f_end,oi,ok,msg] = checked_objective(normY2,Y_mode,X,xi,current_cache);
+        objective_evaluations = objective_evaluations+1;
+        objective_time = objective_time+oi.elapsed_time;
+        direct_reconstructions = direct_reconstructions+oi.extra_reconstruction;
+        if ok
+            final_F = F_end; final_f = f_end;
+            if isempty(objective_iters) || objective_iters(end) ~= returned_iteration
+                objective_iters(end+1) = returned_iteration;
+                f_trace(end+1) = final_f; F_trace(end+1) = final_F;
+                t_trace(end+1) = toc(clock_start); trace_is_checkpoint(end+1) = false;
+            else
+                f_trace(end) = final_f; F_trace(end) = final_F;
+            end
+        else
+            X = verified; returned_iteration = verified_iteration;
+            status = 'numerical_failure'; failure_message = msg;
+        end
     end
 end
-
-out.f = f(1:last_completed);
-out.fregu = fregu(1:last_completed);
-out.t = t(1:last_completed);
+% Drop diagnostic points beyond the state actually returned on a partial run.
+retain = objective_iters <= returned_iteration;
+objective_iters = objective_iters(retain); f_trace = f_trace(retain);
+F_trace = F_trace(retain); t_trace = t_trace(retain);
+trace_is_checkpoint = trace_is_checkpoint(retain);
+U_oldproj = X{1}; V_oldproj = X{2}; W_oldproj = X{3};
+out.f = f_trace; out.fregu = F_trace; out.t = t_trace;
+out.objective_iters = objective_iters;
+out.objective_is_checkpoint = trace_is_checkpoint;
+out.f0 = f0; out.initial_F = F0; out.t0 = t0;
+out.final_f = final_f; out.final_F = final_F;
 out.f_hat = out.f;
-out.f0 = f0;
-out.t0 = t0;
-out.rela_f = rela_f(1:max(0,last_completed-1));
-out.check_interval = check_interval;
-out.checkpoint_iters = checkpoint_iters;
-out.checkpoint_f = checkpoint_obj;
-out.reference_f = reference_obj;
-out.check_record = check_record;
-out.num_rollbacks = sum(check_record);
-out.num_checks = numel(check_record);
-out.reference_failures = reference_failures;
-out.partial_interval_discarded = partial_interval_discarded;
-out.total_runtime = toc(clock_start);
-if isStore == 1
-    out.Ustore = Ustore(:,:,1:last_completed);
-    out.Vstore = Vstore(:,:,1:last_completed);
-    out.Wstore = Wstore(:,:,1:last_completed);
+if numel(F_trace) > 1
+    out.rela_f = abs(diff(F_trace))./max(1,abs(F_trace(1:end-1)));
+else
+    out.rela_f = zeros(1,0);
 end
-fprintf('HalpernBCD periodic version finished.\n');
+out.iteration_t = iteration_t(1:last_completed);
+out.iterations = last_completed; out.returned_iteration = returned_iteration;
+out.status = status; out.failure_message = failure_message;
+out.trace_objective = settings.trace_objective;
+out.check_interval = q; out.checkpoint_iters = checkpoint_iters;
+out.checkpoint_f = checkpoint_f; out.checkpoint_fit = checkpoint_fit;
+out.checkpoint_t = checkpoint_t; out.candidate_f = candidate_f;
+out.reference_f = reference_f; out.checkpoint_before_f = checkpoint_before_f;
+out.checkpoint_interval_sweeps = interval_sweeps;
+out.check_record = check_record; out.num_rollbacks = sum(check_record);
+out.num_checks = num_checks; out.num_completed_checks = numel(check_record);
+out.reference_failures = reference_failures; out.failed_check = failed_check;
+out.partial_interval_discarded = partial_interval_discarded;
+out.reference_time = reference_time; out.safeguard_time = safeguard_time;
+out.objective_time = objective_time; out.coefficient_time = coefficient_time;
+out.direct_reconstructions = direct_reconstructions;
+out.extra_reconstruction = direct_reconstructions;
+out.objective_evaluations = objective_evaluations;
+out.diagnostic_objective_failures = diagnostic_objective_failures;
+out.coefficient_fallbacks = coefficient_fallbacks;
+out.lambda_fallbacks = coefficient_fallbacks;
+out.coefficient_calls = coefficient_calls; out.fallback_reasons = fallback_reasons;
+out.lambda = lambda(1:last_completed,:); out.lambda_outside_unit_interval = outside_count;
+out.base_mttkrp = base_mttkrp; out.reference_mttkrp = reference_mttkrp;
+out.extra_mttkrp = extra_mttkrp; out.initialization_mttkrp = 1;
+out.total_mttkrp = 1+base_mttkrp+reference_mttkrp+extra_mttkrp;
+out.num_mttkrp = out.total_mttkrp;
+out.base_inner_sweeps = base_inner_sweeps; out.reference_inner_sweeps = reference_inner_sweeps;
+out.base_column_updates = base_column_updates; out.reference_column_updates = reference_column_updates;
+out.operation_counts_complete = counts_complete;
+out.reference_history = settings.reference_history;
+out.reference_map = 'one cyclic HALS column sweep per factor';
+out.positive_ridge_theory_eligible = check==1 && xi>0 && reference_failures==0 && ...
+    any(strcmp(status,{'iteration_limit','time_limit','stopping_tolerance'}));
+out.diagnostic_local = settings.diagnostic_local;
+out.diagnostic_local_time = diagnostic_local_time;
+if settings.diagnostic_local, out.local_extra_decrease = local_decrease(1:last_completed,:); end
+if isStore
+    out.Ustore = Ustore(:,:,1:returned_iteration);
+    out.Vstore = Vstore(:,:,1:returned_iteration);
+    out.Wstore = Wstore(:,:,1:returned_iteration);
+end
+out.total_runtime = toc(clock_start);
+end
+
+function value = block_value(A,P,Q,xi)
+value = 0.5*sum(sum((A'*A).*Q))-sum(A(:).*P(:))+0.5*xi*norm(A,'fro')^2;
+end
+
+function yes = stopping_test(X,previous,F,Fprevious,tolerance)
+changes = zeros(1,3);
+for j = 1:3
+    changes(j) = norm(X{j}-previous{j},'fro')/max(1,norm(X{j},'fro'));
+end
+yes = max([abs(F-Fprevious)/max(1,abs(Fprevious)),changes]) < tolerance;
+end
+
+function [F,f,info,ok,message] = checked_objective(normY2,Y_mode,X,xi,cache)
+clock_start = tic;
+try
+    [F,f,~,info] = ntcpf_regobjective(normY2,Y_mode,X{1},X{2},X{3},xi,cache);
+    ok = true; message = '';
+catch exception
+    if ~numerical_exception(exception), rethrow(exception); end
+    F = Inf; f = Inf; ok = false; message = exception.message;
+    info = struct('extra_mttkrp',0,'extra_reconstruction',0,'elapsed_time',toc(clock_start));
+end
+end
+
+function yes = numerical_exception(exception)
+ids = {'BCD_blkUpdt:NonfiniteInput','BCD_blkUpdt:NonfiniteUpdate', ...
+    'BCD_blkUpdt:InvalidDiagonal','halpernstep:InvalidBaseOutput', ...
+    'ntcpf_regobjective:NonfiniteFactors','ntcpf_regobjective:NonfiniteObjective', ...
+    'ntcpf_regobjective:NegativeResidual'};
+yes = any(strcmp(exception.identifier,ids));
 end

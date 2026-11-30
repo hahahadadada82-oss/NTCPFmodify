@@ -7,3 +7,5 @@ venv/
 *.npz
 *.npy
 *.mat
+revision/results/
+
