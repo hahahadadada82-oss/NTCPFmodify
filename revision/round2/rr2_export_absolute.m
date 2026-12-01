@@ -42,7 +42,11 @@ for d=1:numel(outdirs)
             elseif isfield(r.stopping,'max_change'), row.stopping_value=r.stopping.max_change; end
             row.stopping_satisfied=r.stopping.satisfied;
         end
-        rows(count)=row; %#ok<AGROW>
+        if count==1
+            rows=row;
+        else
+            rows(count)=row; %#ok<AGROW>
+        end
     end
 end
 assert(count>0,'No completed result MAT files found.');

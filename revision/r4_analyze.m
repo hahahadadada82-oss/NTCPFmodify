@@ -23,6 +23,7 @@ files=files(~contains({files.name},'.partial.'));
 assert(~isempty(files),'No saved runs in this output directory.');
 runs=cell(numel(files),1); rows=struct([]);
 for k=1:numel(files)
+    row=struct();
     loaded=load(fullfile(files(k).folder,files(k).name),'result');
     r=loaded.result; runs{k}=r;
     resolved=r4_method_spec(r.method,legacy_history);
@@ -105,7 +106,11 @@ for k=1:numel(files)
         row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
         row.stopping_value=r.stopping.relative_residual; row.stopping_satisfied=r.stopping.satisfied;
     end
-    rows(k)=row; %#ok<AGROW>
+    if k==1
+        rows=repmat(row,numel(files),1);
+    else
+        rows(k,1)=row;
+    end
 end
 summary=struct2table(rows);
 writetable(summary,fullfile(outdir,'quality_by_run.csv'));

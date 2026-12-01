@@ -1,0 +1,42 @@
+diff --git a/revision/r4_analyze.m b/revision/r4_analyze.m
+index 00cd432..2b0a693 100644
+--- a/revision/r4_analyze.m
++++ b/revision/r4_analyze.m
+@@ -23,6 +23,7 @@ files=files(~contains({files.name},'.partial.'));
+ assert(~isempty(files),'No saved runs in this output directory.');
+ runs=cell(numel(files),1); rows=struct([]);
+ for k=1:numel(files)
++    row=struct();
+     loaded=load(fullfile(files(k).folder,files(k).name),'result');
+     r=loaded.result; runs{k}=r;
+     resolved=r4_method_spec(r.method,legacy_history);
+@@ -105,7 +106,11 @@ for k=1:numel(files)
+         row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
+         row.stopping_value=r.stopping.relative_residual; row.stopping_satisfied=r.stopping.satisfied;
+     end
+-    rows(k)=row; %#ok<AGROW>
++    if k==1
++        rows=repmat(row,numel(files),1);
++    else
++        rows(k,1)=row;
++    end
+ end
+ summary=struct2table(rows);
+ writetable(summary,fullfile(outdir,'quality_by_run.csv'));
+diff --git a/revision/round2/rr2_export_absolute.m b/revision/round2/rr2_export_absolute.m
+index 576300b..43a5b40 100644
+--- a/revision/round2/rr2_export_absolute.m
++++ b/revision/round2/rr2_export_absolute.m
+@@ -42,7 +42,11 @@ for d=1:numel(outdirs)
+             elseif isfield(r.stopping,'max_change'), row.stopping_value=r.stopping.max_change; end
+             row.stopping_satisfied=r.stopping.satisfied;
+         end
+-        rows(count)=row; %#ok<AGROW>
++        if count==1
++            rows=row;
++        else
++            rows(count)=row; %#ok<AGROW>
++        end
+     end
+ end
+ assert(count>0,'No completed result MAT files found.');
