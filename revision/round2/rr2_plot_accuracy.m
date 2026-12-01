@@ -101,12 +101,17 @@ for k=1:nrun
     row.budget_overrun=max(0,r.runtime-cfg.max_time);
     row.final_return_within_budget=r.runtime<=cfg.max_time;
     row.f_data=scalar_field(r.metrics,'fit',NaN);
+    row.F_xi=scalar_field(r.metrics,'objective',NaN); % separate solver-objective audit
     row.absolute_residual=scalar_field(r.metrics,'residual_norm',NaN);
     row.relative_residual=scalar_field(r.metrics,'relerr',NaN);
     row.kkt_absolute=scalar_field(r.metrics,'kkt_abs',NaN);
     row.kkt_relative=scalar_field(r.metrics,'kkt_rel',NaN);
     row.final_feasible=scalar_field(r.metrics,'nonnegative',false)==1;
     row.final_finite=scalar_field(r.metrics,'finite',false)==1;
+    row.kkt_target=scalar_field(cfg,'kkt_target',NaN);
+    row.final_kkt_target_satisfied=row.final_finite && row.final_feasible && ...
+        isfinite(row.kkt_target) && row.kkt_target>0 && ...
+        isfinite(row.kkt_relative) && row.kkt_relative<=row.kkt_target;
     row.validation_time=scalar_field(r,'validation_time',NaN);
     row.observation_norm=norm_info.value;
     row.observation_norm_source=norm_info.source;
@@ -286,6 +291,16 @@ for c=reshape(classes,1,[])
     exportgraphics(fig,filename,'ContentType','vector'); close(fig);
     figures{end+1}=filename; %#ok<AGROW>
 
+    % Keep the overall success denominator visible, and separately show the
+    % conditional quality of returns that pass the regularized KKT target.
+    fig=distribution_figure(quality,class_ix,methods,method_styles, ...
+        {'f_data','f_data_kkt'}, ...
+        {'Final unregularized data fit f (half squared residual)', ...
+        'Final f among returns satisfying the regularized KKT target'},c);
+    filename=fullfile(plotdir,sprintf('class_%02d_final_data_fit.pdf',c));
+    exportgraphics(fig,filename,'ContentType','vector'); close(fig);
+    figures{end+1}=filename; %#ok<AGROW>
+
     final_metrics={'relative_residual','kkt_relative'};
     final_labels={'Final direct relative residual','Final relative KKT residual (regularized objective)'};
     fig=distribution_figure(quality,class_ix,methods,method_styles,final_metrics,final_labels,c);
@@ -300,17 +315,29 @@ for c=reshape(classes,1,[])
         exportgraphics(fig,filename,'ContentType','vector'); close(fig);
         figures{end+1}=filename; %#ok<AGROW>
     end
-    metrics={'f_data','relative_residual','kkt_absolute','kkt_relative', ...
+    metrics={'f_data','f_data_kkt','relative_residual','kkt_absolute','kkt_relative', ...
         'factor_direction_error','factor_weight_error'};
     for s=1:numel(methods)
         ix=class_ix(strcmp(quality.method(class_ix),methods{s}));
         for j=1:numel(metrics)
-            v=quality.(metrics{j})(ix); q=sample_quantiles(v,[0,0.25,0.5,0.75,1]);
+            metric_ix=ix; scope='all_paired_returns';
+            if strcmp(metrics{j},'f_data_kkt')
+                metric_ix=ix(quality.final_kkt_target_satisfied(ix));
+                v=quality.f_data(metric_ix); scope='regularized_KKT_qualified_subset';
+            else
+                v=quality.(metrics{j})(metric_ix);
+            end
+            q=sample_quantiles(v,[0,0.25,0.5,0.75,1]);
             jf=jf+1;
             final_rows(jf).class_id=c; final_rows(jf).method=methods{s}; %#ok<AGROW>
             final_rows(jf).metric=metrics{j}; final_rows(jf).n_paired=numel(ix);
+            final_rows(jf).distribution_scope=scope;
+            final_rows(jf).distribution_denominator=numel(metric_ix);
             final_rows(jf).n_finite=sum(isfinite(v)); final_rows(jf).n_nan=sum(isnan(v));
             final_rows(jf).n_inf=sum(isinf(v)); final_rows(jf).n_zero=sum(v==0);
+            final_rows(jf).n_finite_feasible=sum(quality.final_finite(ix) & quality.final_feasible(ix));
+            final_rows(jf).n_kkt_target_satisfied=sum(quality.final_kkt_target_satisfied(ix));
+            final_rows(jf).kkt_target=quality.kkt_target(ix(1));
             final_rows(jf).minimum=q(1); final_rows(jf).q25=q(2);
             final_rows(jf).median=q(3); final_rows(jf).q75=q(4); final_rows(jf).maximum=q(5);
             final_rows(jf).n_budget_overruns=sum(quality.budget_overrun(ix)>0);
@@ -336,6 +363,11 @@ history_output=rr2_plot_history(quality,histories,methods,method_styles,cfg,plot
 figures=[figures,history_output.figures];
 policy={ ...
     'Fitting trajectories prefer trace.fit_direct when present, otherwise trace.fit; both mean HALF the squared DATA residual, never trace.F.', ...
+    'Final f_data=metrics.fit is the unregularized data fit; F_xi=metrics.objective is retained as a separate audit column and is never substituted for f.', ...
+    'The first final_data_fit ECDF includes all complete paired returns, including time/iteration limits and runs that did not reach the KKT target; its denominator is every paired return for that method.', ...
+    'The second final_data_fit panel is explicitly conditional on finite feasible returns passing the common regularized KKT target; its denominator is that method''s number of target hits. A zero-hit method has no conditional curve.', ...
+    'Final-data-fit legend counts finite metric values, finite feasible returns (feas), and independently validated regularized KKT target hits as KKT M/N; all per-run flags and solver status remain in the CSV.', ...
+    'The f_data_kkt summary states its conditional distribution denominator separately from n_paired, so a good conditional fit cannot hide the overall failure fraction.', ...
     'Direct fields are offline validation at genuinely recorded accepted points; original solver timestamps remain unchanged.', ...
     'KKT trajectory trace.kkt_rel is the timed online stopping quantity; trace.kkt_rel_direct is separately labelled offline validation.', ...
     'Relative curves prefer saved relative_residual_direct; otherwise they use sqrt(2*selected fit)/norm(Y) for the actual observation scale.', ...
@@ -364,7 +396,7 @@ policy={ ...
     'Legend paired n is the total paired-run count, not a claim that all runs contribute at every time; first_observed_time and last_observed_time are saved per run.', ...
     'Final distributions use saved independent direct validation at the returned point, which may follow budget overrun.', ...
     'The saved KKT residual uses the gradient of the regularized objective; data-fitting metrics exclude the ridge term.', ...
-    'Final metric ECDF denominators include all complete paired runs, including undefined/nonfinite metrics.', ...
+    'Except for the explicitly conditional f_data_kkt panel, final metric ECDF denominators include all complete paired runs, including undefined/nonfinite metrics.', ...
     'Final factor-error distributions use saved shared-permutation validation; separate history figures require genuinely recorded trace fields.', ...
     'Zero-column directions are NaN. Negative/nonfinite trace fits are excluded and counted, never clamped to zero.', ...
     'Log figures display exact zeros at an explicitly recorded plotting floor; CSV values remain unchanged.', ...
@@ -499,14 +531,29 @@ end
 end
 
 function fig=distribution_figure(quality,class_ix,methods,styles,metrics,labels,class_id)
-fig=new_figure(17.8,18); layout=tiledlayout(fig,2,1,'TileSpacing','compact','Padding','compact');
+data_fit_panel=any(strcmp(metrics,'f_data'));
+if data_fit_panel, fig=new_figure(22,26); else, fig=new_figure(17.8,18); end
+layout=tiledlayout(fig,numel(metrics),1,'TileSpacing','compact','Padding','compact');
 for j=1:numel(metrics)
     ax=nexttile(layout); hold(ax,'on');
-    all_values=quality.(metrics{j})(class_ix); floor_value=display_floor(all_values);
+    conditional=strcmp(metrics{j},'f_data_kkt');
+    field=metrics{j}; population=class_ix;
+    if conditional
+        field='f_data'; population=class_ix(quality.final_kkt_target_satisfied(class_ix));
+    end
+    all_values=quality.(field)(population); floor_value=display_floor(all_values);
     for s=1:numel(methods)
-        ix=class_ix(strcmp(quality.method(class_ix),methods{s}));
-        v=quality.(metrics{j})(ix); v=sort(v(isfinite(v) & v>=0));
+        paired_ix=class_ix(strcmp(quality.method(class_ix),methods{s}));
+        ix=paired_ix;
+        if conditional, ix=paired_ix(quality.final_kkt_target_satisfied(paired_ix)); end
+        v=quality.(field)(ix); v=sort(v(isfinite(v) & v>=0));
         label=sprintf('%s (%d/%d finite)',styles(s).label,numel(v),numel(ix));
+        if data_fit_panel
+            nfeasible=sum(quality.final_finite(paired_ix) & quality.final_feasible(paired_ix));
+            nkkt=sum(quality.final_kkt_target_satisfied(paired_ix));
+            label=sprintf('%s (finite %d/%d; feas %d; KKT %d/%d)', ...
+                styles(s).label,numel(v),numel(ix),nfeasible,nkkt,numel(paired_ix));
+        end
         if isempty(v)
             plot(ax,NaN,NaN,'Color',styles(s).color,'LineStyle',styles(s).line_style, ...
                 'Marker',styles(s).marker,'LineWidth',1.6,'DisplayName',label);
@@ -524,8 +571,20 @@ for j=1:numel(metrics)
     set(ax,'XScale','log','FontSize',10.5,'LineWidth',0.8); grid(ax,'on'); ylim(ax,[0,1.02]);
     xlabel(ax,labels{j}); ylabel(ax,'Fraction of paired runs');
     title(ax,sprintf('Class %d: final returned points; log display floor %.3g',class_id,floor_value));
+    if conditional
+        ylabel(ax,'Fraction of KKT-qualified returns (conditional)');
+        title(ax,{sprintf('Class %d: regularized KKT <= %.0e', ...
+            class_id,quality.kkt_target(class_ix(1))), ...
+            sprintf('Conditional on target hit; log display floor %.3g',floor_value)});
+        if isempty(population)
+            text(ax,0.5,0.5,'No returned point reached the common KKT target', ...
+                'Units','normalized','HorizontalAlignment','center','FontSize',10);
+        end
+    end
     if j==1
-        legend(ax,'show','Location','southoutside','NumColumns',min(4,numel(methods)), ...
+        columns=min(4,numel(methods));
+        if data_fit_panel, columns=min(2,numel(methods)); end
+        legend(ax,'show','Location','southoutside','NumColumns',columns, ...
             'Interpreter','none','FontSize',9.5);
     end
 end

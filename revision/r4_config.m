@@ -10,8 +10,8 @@ cfg.starts = 20;
 cfg.max_time = 60;
 cfg.max_iters = 5000;
 cfg.inner_iters = 1000;
-cfg.inner_tolerance = 0.1; % original kernel's fixed squared-update-ratio delta
-cfg.inner_solver = 'original_ahals_v1';
+cfg.inner_tolerance = 0.1; % retain the original fixed squared-update-ratio delta
+cfg.inner_solver = 'ridge_ahals_squared_update_v1';
 cfg.inner_stopping_rule = 'original_squared_update_ratio_v1';
 cfg.check_interval = 5;
 cfg.halpern_safeguard = false; % formal tau runs accept every Halpern update directly
@@ -58,7 +58,8 @@ switch lower(char(suite))
         end
     case 'accuracy'
         cfg.cases = cfg.cases([1,3,5,7,9]);
-        cfg.xi = 0; % empirical unregularized recovery study; positive-xi theorem does not apply
+        % Keep the same ridge objective. Noiseless data and stricter
+        % accuracy budgets do not remove the regularization coefficient.
         cfg.max_time = 120; cfg.max_iters = 10000;
         cfg.gtol = 1e-12; cfg.ftol = 0; cfg.xtol = 1e-14;
     case 'ablation'

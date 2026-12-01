@@ -4,8 +4,8 @@ function [outdir,plots] = rr2_run_legacy_median(instance_dir,selected_methods,ou
 % Inputs: Y.mat, X_true.mat, initialset.mat. No new tensor/start is generated.
 % This independent diagnostic does not require or manufacture a stage-1 run.
 % Defaults: every saved start, KKT<=1e-6, 1000 outer iterations, 60 seconds,
-% Original AHALS squared-update delta=0.1, inner_iters=500, xi=1e-30,
-% unchecked Halpern steps. The original inner kernel is never rewritten.
+% Ridge-consistent AHALS with original squared-update delta=0.1,
+% inner_iters=500, xi=1e-30, unchecked Halpern steps.
 % options.start_indices selects original saved starts before any solver runs.
 % options.project_initials=true uniformly clips negative initial entries to
 % zero; the raw and used starts and the changed-entry counts are all saved.
@@ -56,7 +56,7 @@ assert(valid_integer(cfg.inner_iters,1) && valid_integer(cfg.check_interval,1), 
 assert(isnumeric(cfg.inner_tolerance) && isreal(cfg.inner_tolerance) && ...
     isscalar(cfg.inner_tolerance) && isfinite(cfg.inner_tolerance) && ...
     cfg.inner_tolerance==0.1, ...
-    'Keep inner_tolerance=0.1: the original AHALS kernel fixes its squared-update delta.');
+    'Keep inner_tolerance=0.1: ridge AHALS retains the original squared-update delta.');
 assert(valid_integer(cfg.seed,0) && cfg.seed<=2^32-1,'seed must be an integer in [0,2^32-1].');
 assert(valid_flag(cfg.resume),'resume must be scalar true or false.');
 cfg.resume=logical(cfg.resume);

@@ -8,7 +8,7 @@ if nargin<2 || isempty(suite), suite='smoke'; end
 if nargin<3, class_ids=[]; end
 switch lower(suite)
     case 'noiseless'
-        cfg=r4_config('accuracy'); % Its xi=0 is overridden below deliberately.
+        cfg=r4_config('accuracy'); % The selected profile sets the common xi below.
     case {'paper','smoke','hard','ablation'}
         cfg=r4_config(suite);
     otherwise

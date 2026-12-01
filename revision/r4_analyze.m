@@ -3,7 +3,8 @@ function summary = r4_analyze(outdir,plot_class_medians)
 % Stage one does not run or plot the later selected-method median experiment.
 % The legacy class-wide median display is available only by explicit opt-in.
 % Primary target is the common online KKT tolerance. A separately named
-% objective-gap profile preserves the original progress comparison.
+% objective-gap profile compares the unregularized data fit, never F_xi.
+% Online regularized KKT and data-fit quality answer different questions.
 if nargin<2, plot_class_medians=false; end
 assert(isscalar(plot_class_medians) && (islogical(plot_class_medians) || ...
     (isnumeric(plot_class_medians) && isreal(plot_class_medians) && any(plot_class_medians==[0,1]))), ...
@@ -15,6 +16,7 @@ assert(isfield(cfg,'profile_target') && any(strcmp(cfg.profile_target,{'kkt','ob
 assert(isfield(cfg,'kkt_target') && isscalar(cfg.kkt_target) && ...
     isfinite(cfg.kkt_target) && cfg.kkt_target>0,'A positive common kkt_target is required.');
 legacy_history='BF'; if isfield(cfg,'history'), legacy_history=cfg.history; end
+gap_metric='unregularized_data_fit_half_squared_v1';
 method_specs=r4_method_specs(cfg.methods,legacy_history);
 files=dir(fullfile(outdir,'runs','*.mat'));
 files=files(~contains({files.name},'.partial.'));
@@ -55,11 +57,24 @@ for k=1:numel(files)
     row.halpern_safeguard=NaN; row.acceptance_mode='legacy_unspecified';
     if isfield(r,'halpern_safeguard'), row.halpern_safeguard=double(r.halpern_safeguard); end
     if isfield(r,'acceptance_mode'), row.acceptance_mode=r.acceptance_mode; end
-    row.runtime=r.runtime; row.objective=r.metrics.objective;
+    row.runtime=r.runtime;
+    row.f_data=r.metrics.fit; row.F_xi=r.metrics.objective;
+    row.objective=row.F_xi; % legacy audit alias; quality comparisons use f_data
+    row.finite=r.metrics.finite; row.feasible=r.metrics.nonnegative;
+    row.kkt_target=cfg.kkt_target;
+    row.kkt_target_satisfied=row.finite && row.feasible && ...
+        isfinite(r.metrics.kkt_rel) && r.metrics.kkt_rel<=cfg.kkt_target;
     row.budget_overrun=max(0,r.runtime-cfg.max_time);
+    assert(isfield(r.trace,'fit') && numel(r.trace.fit)==numel(r.trace.t), ...
+        'r4_analyze:DataFitTrace','A recorded unregularized trace.fit is required: %s.',files(k).name);
+    available=find(accepted_within_budget(r.trace,cfg.max_time) & ...
+        isfinite(r.trace.fit(:)) & r.trace.fit(:)>=0);
+    if isempty(available), row.f_data_best_within_budget=NaN;
+    else, row.f_data_best_within_budget=min(r.trace.fit(available)); end
     available=find(accepted_within_budget(r.trace,cfg.max_time) & isfinite(r.trace.F(:)));
-    if isempty(available), row.objective_within_budget=NaN;
-    else, row.objective_within_budget=min(r.trace.F(available)); end
+    if isempty(available), row.F_xi_best_within_budget=NaN;
+    else, row.F_xi_best_within_budget=min(r.trace.F(available)); end
+    row.objective_within_budget=row.F_xi_best_within_budget; % legacy regularized audit alias
     row.relative_reconstruction_error=r.metrics.relerr;
     row.projected_gradient_relative=r.metrics.kkt_rel;
     row.projected_gradient_absolute=r.metrics.kkt_abs;
@@ -135,15 +150,16 @@ for p=1:numel(ids)
     group=find(cellfun(@(r) strcmp(r.problem_id,ids{p}),runs));
     values=[]; f0=[];
     for k=reshape(group,1,[])
-        valid=accepted_within_budget(runs{k}.trace,cfg.max_time);
-        values=[values,reshape(runs{k}.trace.F(valid),1,[])]; %#ok<AGROW>
-        f0(end+1)=runs{k}.trace.F(1); %#ok<AGROW>
+        valid=accepted_within_budget(runs{k}.trace,cfg.max_time) & ...
+            isfinite(runs{k}.trace.fit(:)) & runs{k}.trace.fit(:)>=0;
+        values=[values,reshape(runs{k}.trace.fit(valid),1,[])]; %#ok<AGROW>
+        f0(end+1)=runs{k}.trace.fit(1); %#ok<AGROW>
     end
     values=values(isfinite(values));
     if isempty(values), continue; end
     best(p)=min(values);
     assert(max(f0)-min(f0)<=1e-9*max(1,abs(f0(1))), ...
-        'Initial objectives differ between methods in %s.',ids{p});
+        'Initial unregularized data fits differ between methods in %s.',ids{p});
     initial_gap(p)=f0(1)-best(p);
     if initial_gap(p)<=100*eps*max([1,abs(f0(1)),abs(best(p))])
         no_observed_progress(p)=true;
@@ -155,9 +171,9 @@ for p=1:numel(ids)
     for k=reshape(group,1,[])
         s=find(strcmp(methods,runs{k}.method),1);
         if isempty(s), continue; end
-        t=runs{k}.trace.t(:); F=runs{k}.trace.F(:);
+        t=runs{k}.trace.t(:); fit=runs{k}.trace.fit(:);
         valid=accepted_within_budget(runs{k}.trace,cfg.max_time);
-        hit=find(valid & isfinite(F) & F<=targets(p),1);
+        hit=find(valid & isfinite(fit) & fit>=0 & fit<=targets(p),1);
         if ~isempty(hit), gap_costs(p,s)=t(hit); end
     end
 end
@@ -165,10 +181,12 @@ gap_profile=struct('ids',{ids},'methods',{methods},'costs',gap_costs, ...
     'targets',targets,'best',best,'initial_gap',initial_gap, ...
     'no_observed_progress',no_observed_progress,'method_specs',method_specs, ...
     'profile_target','objective_gap','target_tolerance',cfg.gap_fraction, ...
+    'gap_metric',gap_metric,'gap_source','trace.fit','kkt_objective','regularized_F_xi', ...
     'stopping_rule',cfg.stopping_rule,'stop_tolerance',cfg.stop_tolerance, ...
     'gamma_rule',cfg.gamma_rule,'halpern_safeguard',cfg.halpern_safeguard);
 kkt_profile=gap_profile;
 kkt_profile.profile_target='kkt'; kkt_profile.target_tolerance=cfg.kkt_target;
+kkt_profile.gap_metric='not_applicable'; kkt_profile.gap_source='not_applicable';
 kkt_profile.costs=Inf(numel(ids),numel(methods));
 kkt_profile.targets=cfg.kkt_target*ones(numel(ids),1);
 kkt_profile.best=NaN(numel(ids),1); kkt_profile.initial_gap=NaN(numel(ids),1);
@@ -193,6 +211,15 @@ for c=reshape(classes,1,[])
         aggregates(a).class_id=c;
         aggregates(a).method=methods{s};
         aggregates(a).n=numel(ix);
+        fit=summary.f_data(ix);
+        aggregates(a).f_data_best=percentile(fit,0);
+        aggregates(a).f_data_q25=percentile(fit,0.25);
+        aggregates(a).f_data_median=percentile(fit,0.5);
+        aggregates(a).f_data_q75=percentile(fit,0.75);
+        aggregates(a).f_data_worst=percentile(fit,1);
+        aggregates(a).f_data_finite_count=sum(isfinite(fit));
+        aggregates(a).finite_feasible_count=sum(summary.finite(ix) & summary.feasible(ix));
+        aggregates(a).kkt_target_success_fraction=mean(summary.kkt_target_satisfied(ix));
         v=summary.relative_reconstruction_error(ix);
         aggregates(a).relerr_best=min(v);
         aggregates(a).relerr_q25=percentile(v,0.25);
@@ -231,16 +258,18 @@ for s=1:numel(methods)
         peer=allclass(cellfun(@(q) strcmp(q.problem_id,r.problem_id),runs(allclass)));
         b=Inf;
         for k=reshape(peer,1,[])
-            eligible=accepted_within_budget(runs{k}.trace,cfg.max_time) & isfinite(runs{k}.trace.F(:));
-            if any(eligible), b=min(b,min(runs{k}.trace.F(eligible))); end
+            eligible=accepted_within_budget(runs{k}.trace,cfg.max_time) & ...
+                isfinite(runs{k}.trace.fit(:)) & runs{k}.trace.fit(:)>=0;
+            if any(eligible), b=min(b,min(runs{k}.trace.fit(eligible))); end
         end
-        denom=max(r.trace.F(1)-b,1e-14);
+        denom=max(r.trace.fit(1)-b,1e-14);
         if ~isfinite(b), continue; end
-        eligible=accepted_within_budget(r.trace,cfg.max_time) & isfinite(r.trace.F(:));
-        tv=r.trace.t(eligible); fv=r.trace.F(eligible);
+        eligible=accepted_within_budget(r.trace,cfg.max_time) & ...
+            isfinite(r.trace.fit(:)) & r.trace.fit(:)>=0;
+        tv=r.trace.t(eligible); fv=r.trace.fit(eligible);
         [t,ia]=unique(tv,'last');
         v=max(0,(fv(ia)-b)/denom);
-        if r.trace.F(1)-b<=100*eps*max([1,abs(r.trace.F(1)),abs(b)])
+        if r.trace.fit(1)-b<=100*eps*max([1,abs(r.trace.fit(1)),abs(b)])
             v=ones(size(v)); % no-observed-progress convention on recorded support only
         end
         v=cummin(v); % explicitly plot best observed accepted point
@@ -265,7 +294,7 @@ for s=1:numel(methods)
         'DisplayName',style.label);
 end
 set(ax,'YScale','log','FontSize',10); grid(ax,'on');
-xlabel(ax,'Elapsed time (s)'); ylabel(ax,'Normalized gap to best observed reference');
+xlabel(ax,'Elapsed time (s)'); ylabel(ax,'Normalized unregularized data-fit gap');
 legend(ax,'show','Location','southoutside','NumColumns',min(4,numel(methods)), ...
     'FontSize',9,'Interpreter','none');
 title(ax,sprintf('Class %d: median and interquartile range',class_id));
@@ -300,13 +329,21 @@ end
 function write_profile(profile,outdir,basename,csvname,legacy_history)
 [profile.tau,profile.rho,profile.ratios]=r4_performance_profile(profile.costs);
 profile.success_definition='First online accepted-point target hit within the common wall-clock budget; no hit is Inf.';
+if strcmp(profile.profile_target,'objective_gap')
+    profile.success_definition=[ ...
+        'First online accepted-point unregularized data-fit gap target hit within the common wall-clock budget; ', ...
+        'trace.fit is half the squared data residual, never trace.F or offline fit_direct. No hit is Inf; ', ...
+        'the best-observed reference is not a certified optimum.'];
+end
 save(fullfile(outdir,[basename,'.mat']),'-struct','profile');
 tab=array2table(profile.costs,'VariableNames',matlab.lang.makeValidName(profile.methods));
 tab.problem=profile.ids; tab.target=profile.targets;
 tab.initial_gap=profile.initial_gap; tab.no_observed_progress=profile.no_observed_progress;
+tab.gap_metric=repmat({profile.gap_metric},height(tab),1);
+tab.gap_source=repmat({profile.gap_source},height(tab),1);
 writetable(tab,fullfile(outdir,csvname));
-height=14+0.35*max(0,numel(profile.methods)-12);
-fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,22,height]);
+figure_height=14+0.35*max(0,numel(profile.methods)-12);
+fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,22,figure_height]);
 ax=axes(fig); hold(ax,'on');
 for s=1:numel(profile.methods)
     style=r4_method_style(profile.methods{s},legacy_history);
@@ -321,12 +358,12 @@ end
 set(ax,'XScale','log','FontSize',10); grid(ax,'on'); ylim(ax,[0,1.02]);
 xlabel(ax,'Time ratio \tau');
 if strcmp(profile.profile_target,'kkt')
-    ylabel(ax,'Fraction reaching the common KKT tolerance');
+    ylabel(ax,'Fraction reaching the common regularized KKT tolerance');
     title(ax,sprintf('KKT <= %.0e; %d complete paired problems', ...
         profile.target_tolerance,numel(profile.ids)));
 else
-    ylabel(ax,'Fraction reaching the best-observed objective-gap target');
-    title(ax,sprintf('Objective gap fraction %.0e; %d complete paired problems', ...
+    ylabel(ax,'Fraction reaching the best-observed data-fit gap target');
+    title(ax,sprintf('Unregularized data-fit gap fraction %.0e; %d complete paired problems', ...
         profile.target_tolerance,numel(profile.ids)));
 end
 legend(ax,'show','Location','southoutside','NumColumns',min(4,numel(profile.methods)), ...

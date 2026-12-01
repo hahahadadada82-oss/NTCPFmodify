@@ -1,8 +1,8 @@
 function [U,V,W,cache,info] = BCD_reference_sweep(Y_mode,U,V,W,xi,inneritermax,first_cache)
-% Fixed reference: one sweep of the ORIGINAL AHALS kernel in EACH factor.
-% The original update, damping and zero-row safeguard are preserved. With
-% xi>0 this is not an exact ridge-column minimizer; do not attach the prior
-% exact-ridge strict-descent theorem to this implementation automatically.
+% Fixed reference: one cyclic ridge-HALS column sweep in EACH factor.
+% Each coordinate is minimized with the same xi as the global objective.
+% An entire factor NNLS is not claimed to be solved exactly. The original
+% inner loop structure and squared-change stopping rule are retained.
 % The legacy inneritermax argument is accepted but intentionally not used.
 % Optional cache is valid for any last factor with THESE returned U and V.
 
@@ -22,9 +22,9 @@ cache = struct('mode',3,'P',Pw,'Q',Qw,'U',U,'V',V,'Ugram',GU,'Vgram',GV);
 info.mttkrp = 3-double(reused);
 info.reused_mttkrp = double(reused);
 % Exactly one pass was requested for each factor, so these counts are known
-% without changing or instrumenting the original inner routine.
+% without instrumenting the inner routine.
 info.sweeps = 3;
 info.column_updates = 3*size(U,2);
 info.fixed_one_pass = true;
-info.inner_solver = 'original_ahals_v1';
+info.inner_solver = 'ridge_ahals_squared_update_v1';
 end

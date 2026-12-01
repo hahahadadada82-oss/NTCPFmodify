@@ -9,16 +9,18 @@ run('revision/round2/rr2_stage1_tau.m');
 
 The setup script configures project and external-package paths, reuses an existing compiled lbfgsb_wrapper, and compiles only when the MEX is missing. Missing package locations are reported with path instructions. The manual install and addpath commands below remain useful for first installation or troubleshooting. The two-stage experiment is documented in [the Chinese workflow](../round2/README_zh.md); Stage 2 starts only after the author selects methods.
 
-The two external adapters optimize the objective used by the common reporting and KKT checks:
+All solvers, including the two external adapters, use the global ridge objective for optimization, acceptance/reference decisions and KKT stopping:
 
 \[
 F(U)=\tfrac12\|Y-\sum_{r=1}^{R}u_r^{(1)}\circ\cdots\circ u_r^{(N)}\|_F^2
  +\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2,\qquad U^{(n)}\ge0.
 \]
 
-They receive the same saved `U0`, rank, data and `xi`. The code does not normalize or rebalance factors during either solver. Such changes would change the regularization penalty. A separate `xi=0` accuracy experiment is supported, but does not establish any positive-`xi` compactness result.
+They receive the same saved `U0`, rank, data and `xi`. The code does not normalize or rebalance factors during either solver. Such changes would change the regularization penalty. Noiseless data and stricter accuracy settings retain the selected ridge coefficient; they do not implicitly switch to `xi=0`.
 
-The block methods now use the restored original five-input `BCD_blkUpdt`, including its original update, stopping and safety logic. That kernel uses `xi` only in its update denominator. It is not presented as an exact minimizer of the regularized column subproblem above. This restoration leaves the common `F_xi`, gradient and KKT definitions unchanged; analysis of the previously modified exact-ridge kernel does not automatically apply to this version.
+The block methods use `BCD_blkUpdt` with the original five-input, one-output structure and squared-update stopping rule. The coordinate numerator includes `-xi*V`, producing the nonnegative ridge column minimizer with the other columns fixed. Forced revival of zero columns is removed, and a zero-curvature flat column with `xi=0` is retained. A finite inner loop still approximates the whole factor-block subproblem. The kernel version is `ridge_ahals_squared_update_v1`, with stopping rule `original_squared_update_ratio_v1`. Formula consistency does not by itself establish the assumptions of an outer convergence theorem.
+
+Unregularized `f_data = 0.5*||Y-CP(U)||_F^2` is used to evaluate endpoint fit quality, relative residuals and the objective-gap quality profile. `F_xi` is retained as the optimization-objective record. This quality convention does not change the gradient used by KKT stopping.
 
 These are genuine external optimization engines with project adapters. They are not replacements named after the external algorithms. External dependencies are not bundled. The benchmark raises an error if a requested engine is missing; it never silently drops it from a comparison.
 
@@ -155,7 +157,7 @@ G(U)=x-\max(0,x-\nabla F(x)),\qquad
 
 All 23 default configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The main batch uses ten instances per class and ten starts per instance; all methods receive the same tensor and exact initial factors for each (class, instance, start). Every class has max_iters=1000 and stop_tolerance=kkt_target=1e-6. Block-method inner settings are inner_tolerance=0.1 and inner_iters=500. The 0.1 field records the original kernel's fixed squared-update ratio, not a relative norm tolerance; other values are rejected. The 500 setting is still the inner iteration cap. The GN conjugate-gradient settings above are separate parameters. The existing additional shared 60-second time budget is inherited from the preceding protocol, not newly specified in the ten-by-ten request. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
 
-Restored-kernel batches use `revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS/`, and Stage 2 reads that same root. Keep results generated with the previously modified kernel in their original directories; do not combine them with this version or change old manifests to force resume.
+The current ridge/squared-update batches use `revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS/`, and Stage 2 reads that same root. Keep results generated with earlier kernel versions in their original directories; do not combine them with this version or change old manifests to force resume.
 
 The adapters reuse the optimizer's gradient at the current accepted point; they do not calculate an extra full gradient just to construct KKT. Positive native objective/step tolerances are zeroed. Legacy gtol/ftol/xtol are compatibility fields, not distinct accuracy rules. Native numerical returns are retained separately unless the actual returned point meets the common KKT condition.
 
@@ -165,7 +167,7 @@ Online trace timestamps include initialization and monitoring time. Final indepe
 
 `runtime` includes the initial common evaluation, optimization, callbacks, logging and accepted final-point processing. One final independent direct-residual/gradient diagnostic is measured separately as `validation_time`. Wall-clock limits are checked at callbacks; a single expensive contraction or native operation can overrun a time limit. Analysis must retain only trace entries within the selected budget and report any overrun.
 
-Final reconstruction error is computed by explicitly forming `CP(U)-Y`. It is not obtained by subtracting three large Gram-identity terms near machine precision. `r4_objective` also switches to direct residual calculations in the cancellation-sensitive range. A nonzero `xi` generally prevents a noiseless reconstruction from reaching zero residual at the penalized optimum, so the separate unregularized accuracy experiment is needed.
+Final reconstruction error is computed by explicitly forming `CP(U)-Y`. It is not obtained by subtracting three large Gram-identity terms near machine precision. `r4_objective` also switches to direct residual calculations in the cancellation-sensitive range. Even with noiseless observations, minimizing the ridge objective can yield a nonzero data residual. Report the unregularized `f_data` quality together with the `F_xi` KKT residual; stricter accuracy settings do not remove the ridge term or imply that the fit must be exactly zero.
 
 Callback objective/gradient counts and GN matrix-vector/preconditioner calls are recorded. The direct GN adapter also counts each explicit `cpdgen` reconstruction and `mtkrprod` contraction, including any common initial/final evaluations in the timed run. These are call counts, not estimates of scalar operations or Tensorlab's lower-level kernel work; they are not inferred from iteration numbers. The separately timed final validation is excluded.
 

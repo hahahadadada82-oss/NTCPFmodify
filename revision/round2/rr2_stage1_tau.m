@@ -11,7 +11,7 @@
 % per paired trial, and its saved curve is reused in all N/E/R panels.
 helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
-outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS');
+outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS');
 class_ids=1:10; % Edit this list to run a specified subset of the ten classes.
 
 addpath(fullfile(repo,'revision'));

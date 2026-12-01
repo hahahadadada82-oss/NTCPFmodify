@@ -1,8 +1,8 @@
 Reviewer 4：图表对应与补充实验（2026-12-01）
 
-本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。当前恢复原始 BCD_blkUpdt 的更新、停止和 safety 逻辑。inner_tolerance=.1 表示原代码固定平方更新量比例，不是范数比.1；其他值会报错，不能通过该字段改内核。inner_iters=500仍是原内核迭代上限。
-恢复原AHALS后的新批次使用 reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS 目录，stage2读取同一目录。前轮改核结果保留，不能与本版本混写或池化；不修改已有 manifest/source_signature 强行续写。
-共同 F_xi/KKT 定义不变。原内核xi只进入分母，本次不声称其精确求解正则化列子问题；前轮针对改核版本的ridge更新分析不能直接作为当前证明。
+本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。BCD_blkUpdt保留五参数单输出与原平方更新量停止规则；坐标分子补-xi*V匹配ridge目标，允许零边界解，xi=0零曲率平坦列保留。inner_tolerance=.1是平方更新量比例，不是范数比.1，其他值报错；inner_iters=500为上限。
+本批次使用 reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS 目录，stage2读取同一目录。此前内核版本的结果保留，不能与本版本混写或池化；不修改已有 manifest/source_signature 强行续写。
+求解、接受/回退及KKT统一针对 F_xi=f_data+xi/2*sum||U||²；评价终点拟合质量和objective-gap副图使用未正则化f_data。内核版本ridge_ahals_squared_update_v1，内层停止规则original_squared_update_ratio_v1。公式匹配不自动构成外层收敛性认证；历史分析不能替代对定理全部条件的核对。
 
 常规入口（MATLAB 当前目录为仓库根目录）：
   run('requirements.m');
@@ -11,20 +11,20 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 一、原论文图表与新输出对应
 
-原总tau：rr2_stage1_tau.m运行十类全部23配置，每类2300次求解、十类23000次求解；同(class,dataset,start)的所有方法共享完全相同Y/U0，随机方法顺序不改变配对。共同60秒时间上限沿用前轮设置。rr2_pool_profiles生成KKT总图及独立objective-gap副图。KKT图回答达到同一一阶精度的速度，objective-gap是相对观察进展，两者均不证明全局最优。
+原总tau：rr2_stage1_tau.m运行十类全部23配置，每类2300次求解、十类23000次求解；同(class,dataset,start)的所有方法共享完全相同Y/U0，随机方法顺序不改变配对。共同60秒时间上限沿用前轮设置。rr2_pool_profiles生成KKT总图及独立objective-gap副图。KKT图回答达到F_xi共同一阶精度的速度；objective-gap比较未正则f_data的相对观察进展，两者均不证明全局最优。
 
 原Fig.7–9 median：先看完整tau再手工选方法。rr2_stage2_median.m使用前六类dataset1和主实验保存的10个共同初值。默认仍统一正KKT停机，真实终止后不延拓；恢复误差曲线来自实际因子历史，不能用终点推造历史。
 
 原TableIII机制效果：check=0主记录没有参考窗口/回退事件，不能把“没执行检查”当零失败。若做周期保护组，另设halpern_safeguard=true，每步KKT仍检查；r4_paired_ablation为独立等sweep下降诊断，不能混作主计时。
 
-原TableIV内迭代：当前保留原AHALS内核，先前严格(1e-4,1000)的容差消融停用。不能填写未执行的新表结果；正式内层始终保留固定平方更新量比例.1和500次上限。更严格一阶精度使用独立外层KKT实验。
+原TableIV内迭代：当前ridge坐标修复保留原内层停止规则，先前严格(1e-4,1000)的容差消融停用。不能填写未执行的新表结果；正式内层保留固定平方更新量比例.1和500次上限。更严格一阶精度使用独立外层KKT实验。
 
 原Fig.10–12：真实数据准备和调用见第四节；仍需要作者提供原数据/预处理。f(k)-f_min及e(k)-e_min只说明相对观察进展，必须配合不平移的残差、KKT和恢复指标。
 
 二、补充实验共同初始化
 
 完成stage1且人工确定selected_methods后：
-  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS','main_index.mat'));
+  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS','main_index.mat'));
   main_dirs=index.main_dirs; mainopts=index.mainopts; outroot=index.outroot;
   optional_root=fullfile(outroot,'optional_selected');
   if ~isfolder(optional_root), mkdir(optional_root); end
@@ -33,7 +33,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 不自动筛选另一组方法；使用作者已选择的同一集合。单独补充组不能与主组混合池化。
 
-三、受控共线性、原始内层和外层精度
+三、受控共线性、内层停止规则和外层精度
 
 3.1 只改变共线性（Class1基准c=.8已经在新主数据中）
   values=[0.95,0.99]; controlled_dirs=cell(size(values));
@@ -55,8 +55,8 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 保持50^3、rank5、无观测噪声、xi、数据尺度和统一KKT规则。c=.8用Class1前5张量作参照。不同c保留相同生成随机种子但幅度缩放后的U0不一定逐项相同；每个问题内部的方法共享完全相同U0。统计实际余弦mean/min/max，c是生成目标平均值，不保证每对列严格相等。不同c复用problem_id，因此不能把这些组与Class1混成同一pool。
 
-3.2 保留原AHALS内层
-不再运行或提供修改inner_tolerance的调用。该字段必须为0.1，仅对应原内核固定平方更新量比例；原停止和safety逻辑保持，正式inner_iters=500。下面的严格精度组只改外层KKT和共同预算。
+3.2 保留原平方更新量停止规则
+不再运行或提供修改inner_tolerance的调用。该字段必须为0.1，对应保留的原平方更新量比例；当前ridge列更新允许真实零边界解，不保留强制零列复活。正式inner_iters=500；下面严格精度组只改外层KKT和共同预算。
 
 3.3 无噪声更严格KKT
   accuracy=mainopts; accuracy.methods=selected_methods;

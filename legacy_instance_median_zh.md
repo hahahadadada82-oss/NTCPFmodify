@@ -71,7 +71,7 @@ instance_dir = fullfile(repo,'ncpd_algos','result_instances', ...
     'highdim_c0.1_R5_noise');
 selected_methods = {}; % 必须填写，例如 {'HFA-N-BF','HFB-R-AF','HER'}
 outdir = fullfile(repo,'revision','results','legacy_instance_median', ...
-    'highdim_c0.1_R5_noise','manual_selection_originalAHALS_01');
+    'highdim_c0.1_R5_noise','manual_selection_ridgeAHALS_01');
 
 opts = struct();
 opts.start_indices = [];       % 全部旧初值；1:10 表示前 10 个
@@ -100,14 +100,16 @@ disp(plots.directory);
 对于每个选中的初始点，所有方法使用同一个 `Y` 和同一组可行初始因子。
 随机方法运行顺序不改变这种配对关系。
 
-当前内层使用恢复后的原始 `BCD_blkUpdt`，其更新、停止和 safety 逻辑保持原样。
-`inner_tolerance=0.1` 只是记录原内核固定的平方更新量比较参数；外层验证该值，
-不会把它作为新增参数改变原函数。其他值会报错。`inner_iters=500` 仍为原内层
-迭代上限；外层逐步 KKT、当前 N/E/R 规则和 `check=0` 保持。
+当前内层 `BCD_blkUpdt` 保留五参数、单输出结构以及原平方更新量停止规则，
+坐标分子补上 `-xi*V` 以匹配 ridge 二次子问题，并允许真实零边界解；`xi=0` 时
+零曲率平坦列保留。版本为 `ridge_ahals_squared_update_v1`，内层停止规则为
+`original_squared_update_ratio_v1`。这不是将内层停止改为范数比 0.1 的重写。
+`inner_tolerance=0.1` 保持固定，其他值报错；`inner_iters=500` 仍为内层上限。
+外层逐步 KKT、当前 N/E/R 规则和 `check=0` 保持。
 
-共同 `F_xi` 和 KKT 仍按当前定义计算。原始内核的 `xi` 只进入更新分母，本次不把
-这一更新称为精确求解正则化列子问题。更严格精度应另设外层 KKT 实验，不能用
-`inner_tolerance=1e-4` 修改原内层。
+求解、接受/回退及 KKT 针对 `F_xi=f_data+xi/2*sum||U||²`；评价解的拟合质量用
+未正则化 `f_data`，另行记录 `F_xi`。公式匹配不自动构成外层收敛性认证。
+更严格精度应另设外层 KKT 实验，不能用 `inner_tolerance=1e-4` 改内层停止规则。
 
 ### 变量名与默认名称不一致
 
@@ -166,9 +168,10 @@ U_{0,\mathrm{used}}^{(n)}=\max\{U_{0,\mathrm{saved}}^{(n)},0\}.
 | `*_recorded_kkt_direct_validation.pdf` | 在真实保存点上离线复核的 KKT 曲线 |
 | `*_recorded_factor_errors.pdf` | 使用共享排列匹配的因子方向误差和分量权重误差 |
 | `*_absolute_trajectories.pdf` | 绝对拟合误差和相对重构残差随时间的中位数及四分位区间 |
+| `*_final_data_fit.pdf` | 上方面板：全部完整配对终点的 `f_data` 分布；下方面板：仅有限、可行且达到共同正则 KKT 容差终点的条件分布 |
 | `*_final_direct_kkt.pdf` | 终点相对重构残差和 KKT 残差的分布 |
 | `*_final_factor_errors.pdf` | 终点因子恢复误差分布 |
-| `absolute_quality_by_run.csv`，位于 `outdir` | 每次运行的终点 `F_xi`、`f_data`、KKT 残差、状态和时间等 |
+| `absolute_quality_by_run.csv`，位于 `outdir` | 每次运行的未正则终点质量 `f_data`、`F_xi` 求解目标记录、KKT 残差、状态和时间等 |
 
 记录型历史图同时包含迭代轴和时间轴。median 使用同一张量多个初始点的逐坐标
 中位数和四分位区间；真实终止之后的轨迹不会延长，CSV 中记录每个坐标实际
@@ -189,44 +192,57 @@ disp(plots.directory);
 主 KKT τ 图回答“谁更快达到共同的一阶稳定性精度”，不能单独判断哪个方法
 达到的点目标函数值更低。在非凸问题中，多个不同点都可能满足相同的 KKT 容差。
 
-objective-gap 副图使用同一个张量、同一个初始点下，本次参与比较的所有方法
-在预算内实际到达过的最小目标值 \(F_{\mathrm{best}}\)，并设置目标：
+objective-gap 质量副图使用同一个张量、同一个初始点下，本次参与比较的所有方法
+在预算内实际到达过的最小未正则拟合值 \(f_{\mathrm{best}}\)，并设置目标：
 
 \[
-F_{\mathrm{target}}
-=F_{\mathrm{best}}
-+\texttt{gap\_fraction}\,(F_0-F_{\mathrm{best}}),
+f_{\mathrm{target}}
+=f_{\mathrm{best}}
++\texttt{gap\_fraction}\,(f_0-f_{\mathrm{best}}),
 \qquad \texttt{gap\_fraction}=10^{-4}.
 \]
 
 实现中对极小的初始差距有数值保护；没有可辨别进展的问题不会被强行计为成功。
-例如 \(F_0=100\)、\(F_{\mathrm{best}}=2\)，目标就是 \(2.0098\)。
-副图比较首次达到该目标所需的时间。这个最好观测值不是已知全局最优值，
+例如 \(f_0=100\)、\(f_{\mathrm{best}}=2\)，目标就是 \(2.0098\)。
+这里使用 `f_data`，不是包含正则项的 `F_xi`。副图比较首次达到该目标所需的时间。
+这个最好观测值不是已知全局最优值，
 首次达到目标的点也不要求同时满足 KKT 容差。
 
-要判断“收敛到的点谁更好”，需要同时看终点目标值和终点 KKT 残差：
+要判断“收敛到的点谁的拟合质量更好”，需要同时看未正则终点 `f_data` 和针对
+`F_xi` 的终点 KKT 残差：
 
 ```matlab
 Q = readtable(fullfile(outdir,'absolute_quality_by_run.csv'));
 Q.kkt_met = Q.finite & Q.feasible & isfinite(Q.kkt_relative) ...
     & Q.kkt_relative <= opts.stop_tolerance;
-disp(Q(:,{'method','start','F_xi','f_data','kkt_relative', ...
+disp(Q(:,{'method','start','f_data','F_xi','kkt_relative', ...
     'kkt_met','budget_overrun','status'}));
 ```
 
-`F_xi` 是包含正则化项的目标，`f_data` 是半平方数据拟合残差。对相同张量与相同
-初始点，先标明哪些运行达到 KKT 容差，再比较对应目标值，同时报告成功数量和
+`F_xi` 是包含正则化项的求解目标，`f_data` 是用于质量评价的半平方数据拟合残差。
+对相同张量与相同初始点，先标明哪些运行达到 KKT 容差，再比较对应 `f_data`，同时报告成功数量和
 预算耗尽的运行。若只统计部分达标运行的中位数，应说明各方法样本数量；不能把
 不同达标子集当成相同配对样本。存在观测噪声时，拟合残差也不以必须达到零为目标。
+`*_final_data_fit.pdf` 同时给出两种口径：上方面板分母为该方法全部完整配对运行数
+N，包括预算或数值终止；下方面板分母为有限、可行且达到共同正则 KKT 容差的终点数
+M。图例记录 KKT 达标 M/N，M=0 时不绘制条件曲线。下方面板对应你关心的“KKT
+达标点的拟合质量”，但各方法的 M 可能不同，必须结合上方面板与 M/N 一起报告。
+预算或数值终止点只有实际满足该 KKT 条件时才进入下方面板。
+
+图目录中的 `final_direct_quality_by_run.csv` 另存 `F_xi`、`kkt_target` 和
+`final_kkt_target_satisfied`，并保留终点有限性、可行性及状态。
+`final_direct_quality_summary.csv` 的 `f_data` 表示全部终点，`f_data_kkt` 表示
+KKT 达标子集；`distribution_scope`、`distribution_denominator` 和
+`n_kkt_target_satisfied` 记录各自统计口径与分母。
 
 ## 7. 继续运行与来源记录
 
 相同 `outdir` 下只允许在数据、选择、配置和实现均一致时继续未完成的运行。
-更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_originalAHALS_02`。
+更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_ridgeAHALS_02`。
 新增入口记录自己的文件哈希、三个输入文件的哈希和当前求解器源签名。
 原 stage-one / stage-two 的签名检查保持原样。
 
-当前旧 instance 示例使用 `manual_selection_originalAHALS_01` 新目录，记录恢复后的
-原始 AHALS 版本。之前使用修改版内核的运行保留在其原目录，不能与本次运行混写
+当前旧 instance 示例使用 `manual_selection_ridgeAHALS_01` 新目录，记录 ridge 列更新
+与原平方更新量停止规则的组合版本。之前内核版本的运行保留在其原目录，不能与本次运行混写
 或合并，也不能改旧 manifest 强行续写。旧 instance 的数据仍可复用；新增指标
 来自本次真实保存的迭代点，旧算法曲线不会被改名作为当前结果。

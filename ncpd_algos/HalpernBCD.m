@@ -70,7 +70,8 @@ for i=1:itermax
                 P=ntcpf_mode_rhs(block,Y_mode,candidate{1},candidate{2},candidate{3});
                 base_mttkrp=base_mttkrp+1;
             end
-            % Call the author's original five-argument AHALS kernel intact.
+            % Ridge-consistent AHALS keeps the original five-input interface
+            % and squared-update stopping rule.
             % It does not return inner sweep counts; do not fabricate them.
             base=BCD_blkUpdt(xi,candidate{block},Q,P,inneritermax);
             base_block_calls=base_block_calls+1;
@@ -275,19 +276,19 @@ out.num_mttkrp=out.total_mttkrp;
 out.base_inner_sweeps=base_inner_sweeps; out.reference_inner_sweeps=reference_inner_sweeps;
 out.base_column_updates=base_column_updates; out.reference_column_updates=reference_column_updates;
 out.base_block_calls=base_block_calls;
-out.inner_solver='original_ahals_v1';
+out.inner_solver='ridge_ahals_squared_update_v1';
 out.inner_stopping_rule='original_squared_update_ratio_v1';
 out.inner_tolerance=0.1;
 out.inner_work_counts_available=base_block_calls==0;
 out.mttkrp_counts_complete=counts_complete;
 out.operation_counts_complete=counts_complete && out.inner_work_counts_available;
 out.reference_history=settings.reference_history;
-out.reference_map='one original-AHALS column sweep per factor';
-% The preserved kernel has xi only in its denominator. It is not the
-% rewritten exact ridge-column minimizer used by the preceding revision.
+out.reference_map='one cyclic ridge-HALS column sweep per factor';
+% Matching the ridge objective is an implementation fact. This runtime
+% flag does not certify all assumptions of a manuscript convergence theorem.
 out.positive_ridge_theory_eligible=false;
-out.theory_scope=['Original AHALS kernel preserved. No automatic exact-ridge reference ', ...
-    'theorem certification; outputs are assessed by the unchanged common KKT residual.'];
+out.theory_scope=['Coordinate updates minimize the ridge subproblem; whole-factor solves are inexact. ', ...
+    'No automatic theorem certification; stopping uses the common regularized KKT residual.'];
 out.diagnostic_local=settings.diagnostic_local; out.diagnostic_local_time=diagnostic_local_time;
 if settings.diagnostic_local, out.local_extra_decrease=local_decrease(1:last_completed,:); end
 if isStore

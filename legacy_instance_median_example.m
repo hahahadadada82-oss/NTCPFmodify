@@ -6,7 +6,7 @@ addpath(repo); addpath(fullfile(repo,'revision')); r4_setup();
 instance_dir=fullfile(repo,'ncpd_algos','result_instances','highdim_c0.1_R5_noise');
 selected_methods={}; % Fill YOUR selected IDs; no method is chosen automatically.
 % Example syntax only: {'HFA-N-BF','HFB-R-AF','HER','L-BFGS-B','GN'}
-selection_name='manual_selection_originalAHALS_01'; % New directory for the restored kernel.
+selection_name='manual_selection_ridgeAHALS_01'; % Separate results for the ridge-consistent kernel.
 outdir=fullfile(repo,'revision','results','legacy_instance_median', ...
     'highdim_c0.1_R5_noise',selection_name);
 

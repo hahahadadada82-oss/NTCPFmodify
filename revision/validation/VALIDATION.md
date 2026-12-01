@@ -1,16 +1,20 @@
 # Validation record
 
-> **Current scope, 2026-12-01: original AHALS restored.** The current
-> `BCD_blkUpdt` is restored from the original implementation at commit
-> `ed568f2`, including its update, fixed squared-update stopping rule and
-> safety procedure. The exact-ridge column optimum and positive-xi reference
-> descent analyses recorded below concern the earlier modified-kernel version.
-> They do not establish a convergence proof or runtime validation for the
-> restored original kernel. The current `r4_check_original_ahals` checks the
-> original file fingerprint and hand-computed examples; it must be run in the
-> actual MATLAB environment. This scope note does not rewrite the author's
-> convergence proof or claim that the restored-kernel numerical checks have
-> been executed here.
+> **Current scope, 2026-12-01: ridge AHALS with the original squared-update
+> stopping rule.** The current `BCD_blkUpdt` retains the five-input, one-output
+> structure and fixed squared-update ratio 0.1, adds the ridge numerator term
+> `-xi*V`, permits zero boundary solutions and retains flat zero-curvature
+> columns when `xi=0`. Its version is `ridge_ahals_squared_update_v1` with
+> stopping rule `original_squared_update_ratio_v1`; it is not byte-identical
+> to the historical denominator-only kernel. All optimization, acceptance and
+> KKT stopping use `F_xi`, while fit-quality evaluation uses unregularized
+> `f_data`. The earlier validation records below concern their stated source
+> versions and do not certify current MATLAB execution or all assumptions of
+> the outer convergence theorem. The current check is
+> `r4_check_regularized_ahals`; `r4_check_original_ahals` is only a compatibility
+> forwarder. Run the current checks in the actual MATLAB environment. This
+> note does not rewrite the author's convergence proof or claim that these
+> numerical checks have already been executed here.
 
 Date: 2026-11-30.
 

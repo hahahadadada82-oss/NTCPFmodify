@@ -16,23 +16,26 @@ run('revision/round2/rr2_stage1_tau.m');
 
 requirements.m collects project and external-package paths in one place, detects existing packages and the compiled MEX, and reuses an existing lbfgsb_wrapper. If paths are missing, follow its instructions and edit the two root settings; no manual addpath list is needed for the normal workflow. Manual path setup remains available in the Chinese workflow. Optional small numerical checks can be run with r4_preflight(true) before the formal batch.
 
-The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS. Stage 2 reads the same root. This batch restores the original AHALS block kernel; results from the previously modified kernel remain in their original directories and must not be appended to or pooled with this batch. Do not edit an existing manifest or source_signature to force a resume. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
+The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS. Stage 2 reads the same root. This batch uses a ridge-consistent AHALS update while retaining the original squared-update stopping rule. Results from earlier kernel versions remain in their original directories and must not be appended to or pooled with this batch. Do not edit an existing manifest or source_signature to force a resume. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
 
 ## Common objective and stopping rule
 
-The common reported objective and KKT residual use
+All solvers, acceptance/reference decisions and KKT stopping use the global objective from the manuscript:
 
 \[
-F(U)=\tfrac12\|Y-\operatorname{CP}(U)\|_F^2
+F_\xi(U)=f(U)+\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2
+=\tfrac12\|Y-\operatorname{CP}(U)\|_F^2
 +\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2,\qquad U^{(n)}\ge0.
 \]
 
-The original five-input, one-output `BCD_blkUpdt` is preserved, including its update, stopping and safety logic. Its `xi` appears only in the update denominator. This restoration does not change the common objective or gradient definition above, and does not claim that the original block kernel exactly minimizes the regularized column subproblem. The external adapters optimize the displayed objective using their own algorithms.
+`BCD_blkUpdt` keeps the original five-input, one-output structure and squared-update stopping test. The coordinate numerator includes `-xi*V`, so each nonnegative column update solves its ridge quadratic with the other columns fixed. Forced revival of zero columns is removed to allow boundary optima; with `xi=0`, a zero-curvature flat column is retained. A finite inner loop is still an approximate solve of the whole factor block. Kernel metadata is `ridge_ahals_squared_update_v1`, and the stopping-rule metadata is `original_squared_update_ratio_v1`. This formula correction does not automatically certify the convergence assumptions of the outer framework.
+
+Endpoint fit quality, relative residuals and the objective-gap quality profile use the unregularized `f_data = 0.5*||Y-CP(U)||_F^2`. `F_xi` remains recorded for the actual optimization objective. KKT residuals always use `grad(F_xi)`, including when fit quality is displayed without regularization.
 
 Use x=pack(U) and the SAME residual
 
 \[
-\eta(x)=\frac{\|x-\max(0,x-\nabla F(x))\|_2}{\max(1,\|x\|_2)}
+\eta(x)=\frac{\|x-\max(0,x-\nabla F_\xi(x))\|_2}{\max(1,\|x\|_2)}
 \le\texttt{stop\_tolerance}.
 \]
 
@@ -74,6 +77,8 @@ Results and manifests store modification, gamma_rule=previous_correction_budget_
 
 Stage 1 uses halpern_safeguard=false (check=0) for all 19 Halpern configurations: every finite projected acceleration becomes the next iterate. KKT monitoring and timed logging still run every outer iteration. This flag does not disable HER's restart or either external solver's native acceptance strategy.
 
+The formal HER adapter explicitly sets `her_restart_objective='regularized'`, so HER restart comparisons also use `F_xi`. Data-fitting diagnostics do not replace the objective in any acceptance or restart decision.
+
 A separate halpern_safeguard=true study applies periodic reference checks. It still tests KKT each outer iteration and logs actual intermediate iterates, not only checkpoints. The mechanism is recorded in acceptance_mode and must match across pooled studies. The numerical reference is one cyclic column-HALS sweep; its connection to the manuscript's theorem assumptions remains a mathematical issue separate from logging and stopping.
 
 ## Cached computations and truthful timing
@@ -88,11 +93,11 @@ Runtime includes initialization, online KKT, callbacks, logging and actual final
 
 ## Data protocol
 
-r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Here 0.1 records the original kernel's fixed ratio of squared update amounts: its accumulated `eps` is compared with `0.1*eps0`. It is not a relative Frobenius-norm threshold of 0.1. The outer compatibility field must remain 0.1; other values raise an error rather than change the kernel. `inner_iters=500` remains its iteration cap. Observation noise is controlled by noise_levels, independently of xi.
+r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Here 0.1 records the retained original stopping rule: its accumulated squared update `eps` is compared with `0.1*eps0`. It is not a relative Frobenius-norm threshold of 0.1. The outer compatibility field must remain 0.1; other values raise an error. `inner_iters=500` remains its iteration cap. Observation noise is controlled by noise_levels, independently of xi.
 
 The formal batch is ten classes x ten tensor instances x ten starts per instance x twenty-three configurations = 23,000 solver runs. Each class contains 100 paired problems and 2,300 solver runs. For a given (class, instance, start), every method receives the same tensor and the exact same initial factor tuple. The ten starts differ within each instance; randomized method execution order does not alter these pairings. Every class uses max_iters=1000, inner_tolerance=0.1, inner_iters=500, and stop_tolerance=kkt_target=1e-6. Source signatures and configuration signatures prevent resume into a different implementation.
 
-r4_config('accuracy') uses xi=0 explicitly; rr2_config('legacy-paper','noiseless',...) deliberately restores the common xi. These are different studies and must not be confused.
+Noiseless data and higher-accuracy studies retain the selected ridge coefficient. `r4_config('accuracy')` no longer implicitly sets `xi=0`; the selected `rr2_config` profile still determines `xi` (`1e-30` for `legacy-paper`, `1e-10` for `normalized-sensitivity`). Accuracy settings change tolerances and budgets, not the global objective definition.
 
 ## Outputs: KKT primary profile and objective-gap secondary profile
 
@@ -100,13 +105,15 @@ r4_analyze writes:
 
 - quality_by_run.csv and quality_summary.csv: final direct quality, KKT, stop status, budgets, modification/gamma and operation counts.
 - kkt_profile.mat/.pdf and time_to_kkt_target.csv: first actual ONLINE accepted-point KKT hit within the common budget.
-- objective_gap_profile.mat/.pdf and time_to_objective_gap_target.csv: the separately labelled best-observed objective-gap comparison.
+- objective_gap_profile.mat/.pdf and time_to_objective_gap_target.csv: the separately labelled best-observed unregularized `f_data` quality comparison.
 - performance_profile.mat/.pdf and time_to_common_target.csv: the chosen primary target, KKT by default.
 - analysis_coverage.mat and incomplete_pairs.csv: completion versus missing jobs.
 
 The KKT target is cfg.kkt_target, default 1e-6. A missing hit is Inf. Initial stationarity is credited at its actual evaluation time, not zero. All-failed complete problems remain in the profile denominator. An independent final diagnostic does not establish an earlier hit.
 
-The secondary objective target is b+gap_fraction*max(F0-b,1e-14), where b is the best within-budget observation over the full comparison. It is not a known global minimum. A problem without observable progress remains explicitly flagged.
+The secondary quality target is b+gap_fraction*max(f0-b,1e-14), where b is the best within-budget unregularized `f_data` observation over the full comparison for the same tensor and initialization. It does not use `F_xi`, is not a known global minimum, and need not be attained at a KKT-stationary point. A problem without observable progress remains explicitly flagged.
+
+New quality profiles record `gap_metric='unregularized_data_fit_half_squared_v1'`. An old `F_xi` gap profile cannot be relabelled as this metric. Reanalysis of retained raw traces can change a historical batch's plotting metric, but cannot turn an earlier kernel's runs into results for the current ridge/squared-update implementation.
 
 rr2_pool_profiles requires matching stopping/gamma/acceptance/objective protocols and the same KKT tolerance. Its N/E/R panel PDFs only split the display: all ratios and denominators remain those of the full 23-configuration comparison. No artificial terminal rho=1 is added.
 
@@ -129,9 +136,11 @@ See [baselines/README.md](baselines/README.md) for install commands and interfac
 
 r4_check_modifications tests gamma and reference/base semantics. r4_check_stopping checks shared KKT and actual solver integration. r4_check_profiles verifies that rejected trials, over-budget points and untimed final diagnostics do not produce target hits, and that all-failed problems remain in the denominator. r4_preflight(true) runs the supported checks as one preflight; false covers only the internal configurations. These checks are not performance measurements.
 
+`r4_check_regularized_ahals` is the current kernel check for the ridge column update and retained squared-update stopping semantics. `r4_check_original_ahals` remains only as a compatibility forwarder; its name does not claim byte identity with the historical kernel. The check must be executed in the experiment's MATLAB environment, and is not a proof of the full Halpern framework.
+
 ## Supplemental studies and manuscript material
 
-The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter outer KKT accuracy, noiseless accuracy, periodic protection and prepared real data. The earlier `inner_tolerance=1e-4` experiment is disabled because the original AHALS kernel and its fixed stopping parameter must remain unchanged. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
+The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter outer KKT accuracy, noiseless accuracy, periodic protection and prepared real data. The earlier `inner_tolerance=1e-4` experiment is disabled because the original squared-update stopping parameter remains fixed at 0.1. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
 
 The older files in manuscript/ are discussion drafts. Their old E/R-removal and change-based stopping passages are superseded by this revision and must be updated before use. This code change does not automatically replace the author's selected convergence proof.
 
