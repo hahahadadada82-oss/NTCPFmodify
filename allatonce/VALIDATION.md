@@ -39,3 +39,51 @@ The failure was reproduced with the same normalized upstream kernel SHA256 as th
 `r4a_check_lbfgsb.m` now checks retained history using a separate deterministic positive-definite quadratic with an interior minimizer. The compiled C reproduction completed 15 transformed steps with 14 stored updates and 5 retained pairs, no resets or skips, and positive actual secant curvature. All 14 stored displacement/gradient pairs agreed exactly with the actual successive transformed points. The original fixture remains as a regression for repeated points and skipped zero secants; its final state is still checked.
 
 This correction changes the MATLAB self-test only. The MEX gateway, native kernel patch, solver updates and experiment settings are unchanged, so an already built hook does not need recompilation. MATLAB-side execution of the corrected test still needs to be performed on the user's machine.
+
+## Projected native proposals and the transform precondition
+
+The original transform checked all four point vectors for nonnegativity
+before calling `halpernstep`, even though that function already projects
+the native base and the outer transform projects the final candidate.
+That precondition prevented the existing projection from handling finite
+signed native proposals. Only the fixed anchor and previously committed
+actual iterate must already be nonnegative.
+
+The original upstream `lnsrlb` routine was exercised directly through the
+compiled C library. Starting from the feasible scalar
+`x=0.006224581815222323`, with descent direction
+`d=-0.005484900296072389`, `z=x+d>0`, and linear objective `f(x)=x`,
+the native line search used `step=1.1348577876027397` and formed
+`x=step*d+old_x=-8.673617379884035e-19`. It returned `NEW_X` at this point.
+This reproduces an accepted-point boundary-roundoff mechanism in unchanged
+upstream code. It does not reproduce the user's entire tensor run, and the
+old generic error did not record the magnitude of that user's violation.
+
+The corrected adapters use the existing projected-base Halpern formula and
+the final nonnegative projection. They retain finite/real/shape checks,
+save the projected base as BF history, and return the actual final point.
+The BASE controls also apply the final projection. A changed actual point
+gets a matching objective and gradient; an unchanged point reuses its raw
+native cache. No intermediate projected-base objective evaluation or new
+acceptance/backtracking rule is introduced. `history.base_F` remains the
+raw native proposal's objective, not the projected base's objective.
+The actual-iterate traces and KKT tests use the actual final point.
+
+L-BFGS-B records raw base minima and negative-coordinate counts. Its
+existing gateway detects changes between the raw native proposal and the
+actual returned point, so the existing native patch forms secants from
+the actual points and gradients. The C gateway and kernel patch are
+unchanged; an existing MEX does not need recompilation.
+
+The five changed/new MATLAB source files parsed successfully with MISS_HIT.
+The repository's core check now includes signed native proposals for all
+38 configurations, equivalence to their projected bases, rejection of
+NaN/Inf proposals, and rejection of an infeasible committed iterate.
+Those MATLAB checks are supplied for execution on the experiment machine;
+they were not executed in MATLAB in this development environment.
+
+After updating, run `checks=r4a_check(); assert(checks.passed);`. Start a new
+result directory because solver sources changed. The helper
+`r4a_restart_class1_after_fix(old_dir)` preserves the old configuration and
+reuses its saved tensors/initial factors while recomputing solver results
+under one current source version. It does not bypass signature checks.

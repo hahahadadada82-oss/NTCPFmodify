@@ -2,7 +2,8 @@ function result = r4a_run_lbfgsb(problem,U0,opts,spec)
 %R4A_RUN_LBFGSB Whole-variable Halpern transform inside one native solve.
 % T is one accepted native L-BFGS-B step over ALL factors. Curvature memory
 % survives across steps; when H changes x, secants use the actual new x/g.
-% The plain base uses the same gateway with an identity accepted-step hook.
+% The plain base uses the same gateway with final nonnegative projection
+% (the identity for an already feasible native proposal).
 opts=r4a_options(opts);
 if ~strcmp(spec.base_method,'L-BFGS-B')
     error('R4A:MethodSpec','This adapter requires base_method=''L-BFGS-B''.');
@@ -16,12 +17,14 @@ run_timer=tic;
 work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'reconstructions',0,'hessian_vector_products',0, ...
     'preconditioner_applications',0,'iterations',0,'kkt_checks',0, ...
-    'halpern_calls',0,'halpern_changed_steps',0,'coefficient_fallbacks',0);
+    'halpern_calls',0,'halpern_changed_steps',0,'coefficient_fallbacks',0, ...
+    'native_base_projections',0,'native_base_negative_coordinates',0);
 trace=struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[], ...
     'is_accepted',false(0,1));
 if opts.store_trace_factors,trace.x=zeros(numel(x0),0);end
 history=struct('iteration',[],'lambda',[],'gamma',[],'base_F',[], ...
-    'accepted_F',[],'changed',false(0,1),'fallback',false(0,1));
+    'accepted_F',[],'changed',false(0,1),'fallback',false(0,1), ...
+    'native_base_minimum',[],'native_base_negative_entries',[]);
 cache=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN);
 stop_reason='';native_error=struct('identifier','','message','');
 last_x=x0;previous_base=x0;last_iter=0;
@@ -70,6 +73,7 @@ else
                 'R4A:LBFGSBFinite','R4A:NonfiniteTransform'}))
             stop_reason='numerical_failure';
             native_error=struct('identifier',exception.identifier,'message',exception.message);
+            fprintf('%s: numerical_failure (%s)\n',spec.id,exception.message);
         else
             rethrow(exception);
         end
@@ -100,6 +104,12 @@ details=struct('engine','continuous native L-BFGS-B-C with accepted-step hook', 
     'native_stopping_policy',['factr=pgtol=0. Disable native function-drop ' ...
     'stagnation only for an externally changed point, because unchecked H ' ...
     'may be nonmonotone. Unchanged native steps retain native safeguards.'], ...
+    'native_boundary_policy',['Allow finite signed native candidates before projection. ' ...
+    'Use the existing projected base inside halpernstep and project the final ' ...
+    'actual point. Store the projected base in BF history. Evaluate F/g only ' ...
+    'at the actual final point when it differs from the raw cached native point; ' ...
+    'pass that same point and gradient to the native secant update.'], ...
+    'base_F_definition','Objective at the raw native line-search-accepted base.', ...
     'acceptance_mode',opts.acceptance,'halpern_safeguard',false, ...
     'stopping_rule','projected_kkt_relative_v1', ...
     'stop_tolerance',opts.stop_tolerance,'stopping',stopping, ...
@@ -152,11 +162,19 @@ result=struct('method',spec.id,'method_spec',spec, ...
             error('R4A:LBFGSBCache','Accepted native point missing from the objective cache.');
         end
         fitbase=cache.fit;
+        % Candidates need not be feasible BEFORE projection. In particular,
+        % native t+step*d arithmetic can leave a boundary entry slightly
+        % negative. halpernstep already projects its base; the BASE control
+        % uses the same final nonnegative projection. Do not evaluate an
+        % intermediate projected base: only the final actual x needs F/g.
+        negative_entries=nnz(base<0);
+        work.native_base_projections=work.native_base_projections+double(negative_entries>0);
+        work.native_base_negative_coordinates=work.native_base_negative_coordinates+negative_entries;
         if spec.is_halpern
             [xnew,info]=r4a_transform(k,x0,last_x,base,previous_base,spec);
             work.halpern_calls=work.halpern_calls+1;
         else
-            xnew=base;info=struct('lambda',0,'gamma',0,'fallback',false);
+            xnew=max(0,base);info=struct('lambda',0,'gamma',0,'fallback',false);
         end
         changed=~isequal(xnew,base);
         if changed
@@ -172,14 +190,16 @@ result=struct('method',spec.id,'method_spec',spec, ...
         [common_stop,stopping]=ntcpf_kkt_test(xnew,gnew,opts.stop_tolerance);
         work.kkt_checks=work.kkt_checks+1;
         last_x=xnew;last_F=Fnew;last_g=gnew;last_fit=fitnew;last_iter=k;
-        previous_base=base;
-        work.halpern_changed_steps=work.halpern_changed_steps+double(changed);
+        previous_base=max(0,base);
+        work.halpern_changed_steps=work.halpern_changed_steps+double(spec.is_halpern && changed);
         fallback=logical(info_field(info,'fallback',false));
         work.coefficient_fallbacks=work.coefficient_fallbacks+double(fallback);
         history.iteration(end+1,1)=k;
         history.lambda(end+1,1)=info_field(info,'lambda',info_field(info,'beta',0));
         history.gamma(end+1,1)=info_field(info,'gamma',0);
         history.base_F(end+1,1)=Fbase;
+        history.native_base_minimum(end+1,1)=min(base);
+        history.native_base_negative_entries(end+1,1)=negative_entries;
         history.accepted_F(end+1,1)=Fnew;
         history.changed(end+1,1)=changed;
         history.fallback(end+1,1)=fallback;

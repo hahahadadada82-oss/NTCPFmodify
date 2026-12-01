@@ -102,6 +102,7 @@ details=struct('engine','Tensorlab nlsb_gndl with whole-variable accepted-step h
     'time_limit_policy','All native trials, Halpern arithmetic, candidate objectives, gradients, KKT monitoring and trace storage are timed.', ...
     'validation_policy','Untimed final independent metrics do not change timed trace or stopping status.', ...
     'history',history,'acceptance_mode',opts.acceptance, ...
+    'base_F_definition','Objective at the raw native trust-region-accepted base.', ...
     'halpern_safeguard',false, ...
     'theory_scope',['Exploratory whole-variable extension. Native trust-region acceptance ', ...
     'applies to the base proposal; it is not asserted for the unchecked Halpern point. ', ...
@@ -155,7 +156,7 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         if spec.is_halpern
             [actual_x,coefficient]=r4a_transform(k,x0,last_x,base,previous_base,spec);
         else
-            actual_x=base;
+            actual_x=max(0,base);
             coefficient=struct('beta',0,'gamma',0,'fallback',false);
         end
         candidate_F=base_F;
@@ -187,7 +188,7 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         history.actual_F(end+1,1)=eval_F;
         history.base_step_norm(end+1,1)=norm(base-last_x);
         history.correction_norm(end+1,1)=norm(actual_x-base);
-        previous_base=base; last_x=actual_x; last_F=eval_F;
+        previous_base=max(0,base); last_x=actual_x; last_F=eval_F;
         last_fit=eval_fit; last_g=g; stopping=next_stopping;
         accepted=accepted+1; actual_F=last_F;
         if opts.trace, append_trace(); end

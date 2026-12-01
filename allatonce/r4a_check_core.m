@@ -53,7 +53,45 @@ assert(zero.gamma==0,'R4A:Check','Zero displacements require zero gamma.');
 [~,unit]=r4a_transform(2,anchor,previous,previous,previous_base,spec);
 assert(unit.gamma==1 && unit.adjustment_norm==0,'R4A:Check', ...
     'A vanishing new base step cannot change the coefficient reference.');
+% A native candidate is checked for finiteness before it is projected. Test
+% both a roundoff-sized violation and a finite signed candidate. Each must
+% be equivalent to using its feasible base, for every engine/NER/BF-AF label.
+raw_base=base; raw_base(2)=-eps; raw_base(5)=-0.2;
+raw_previous_base=previous_base; raw_previous_base(1)=-0.3;
+for j=1:numel(ids)
+    spec=r4a_method_spec(ids{j});
+    [actual,projection]=r4a_transform(3,anchor,previous,raw_base,raw_previous_base,spec);
+    [expected,canonical]=r4a_transform(3,anchor,previous, ...
+        max(0,raw_base),max(0,raw_previous_base),spec);
+    assert(isequal(actual,expected) && projection.beta==canonical.beta && ...
+        projection.gamma==canonical.gamma && all(actual>=0), ...
+        'R4A:Check','A signed native proposal must follow the existing projected-base formula.');
+    assert(projection.native_base_projected && projection.native_base_negative_entries==2, ...
+        'R4A:Check','Native projection diagnostics are missing.');
+end
+bad_base=base; bad_base(1)=NaN;
+expect_error(@()r4a_transform(3,anchor,previous,bad_base,previous_base,spec), ...
+    'R4A:NonfiniteTransform');
+bad_base(1)=Inf;
+expect_error(@()r4a_transform(3,anchor,previous,bad_base,previous_base,spec), ...
+    'R4A:NonfiniteTransform');
+bad_previous=previous; bad_previous(1)=-eps;
+expect_error(@()r4a_transform(3,anchor,bad_previous,base,previous_base,spec), ...
+    'R4A:TransformInput');
 report=struct('passed',true,'configurations',numel(ids),'native_baselines',plain, ...
-    'halpern_variants',variants,'gamma_rule','whole-vector previous correction budget');
+    'halpern_variants',variants,'projected_native_configurations',numel(ids), ...
+    'nonfinite_candidates_rejected',true, ...
+    'gamma_rule','whole-vector previous correction budget');
 fprintf('Core whole-variable checks passed: 2 baselines + 36 Halpern variants (no HC runs).\n');
+end
+
+function expect_error(action,identifier)
+caught=false;
+try
+    action();
+catch exception
+    caught=strcmp(exception.identifier,identifier);
+    if ~caught,rethrow(exception);end
+end
+assert(caught,'R4A:Check','Expected error %s was not raised.',identifier);
 end
