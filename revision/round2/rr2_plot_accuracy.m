@@ -61,9 +61,7 @@ if explicit_selection
     plotdir=fullfile(plotdir,['methods_',strjoin(tags,'__')]);
 end
 if ~isfolder(plotdir), mkdir(plotdir); end
-gridt=linspace(0,cfg.max_time,301);
-nrun=numel(files); fit_curves=NaN(nrun,numel(gridt));
-relative_direct_curves=NaN(nrun,numel(gridt));
+nrun=numel(files);
 rows=struct([]); norm_cache=containers.Map('KeyType','char','ValueType','any');
 histories=cell(1,nrun);
 selected_count=0; available_dataset_ids=zeros(1,nrun);
@@ -159,7 +157,7 @@ for k=1:nrun
         assert(all(diff(t)>=0),'Accepted timestamps are not monotone.');
         h=struct('t',t,'fit',f);
         h.recorded_fields={};
-        history_fields={'iter','kkt_rel','factor_direction_error','factor_weight_error', ...
+        history_fields={'iter','kkt_rel','kkt_rel_direct','factor_direction_error','factor_weight_error', ...
             'factor_error_legacy','relative_residual_direct'};
         for hf=1:numel(history_fields)
             name=history_fields{hf}; h.(name)=NaN(size(t));
@@ -177,16 +175,6 @@ for k=1:nrun
             row.trace_issue='No finite nonnegative accepted data fit within budget.';
         else
             row.first_observed_time=t(1); row.last_observed_time=t(end);
-            [t,ix]=unique(t,'last'); f=f(ix);
-            relative=h.relative_residual_direct(ix);
-            relative(~isfinite(relative) | relative<0)=NaN;
-            if numel(t)==1
-                fit_curves(selected_count,gridt==t(1))=f(1);
-                relative_direct_curves(selected_count,gridt==t(1))=relative(1);
-            else
-                fit_curves(selected_count,:)=interp1(t,f,gridt,'previous',NaN);
-                relative_direct_curves(selected_count,:)=interp1(t,relative,gridt,'previous',NaN);
-            end
         end
     catch exception
         row.trace_issue=exception.message;
@@ -197,9 +185,23 @@ end
 assert(isempty(dataset_ids) || all(ismember(dataset_ids,available_dataset_ids)), ...
     'At least one requested dataset ID has no saved result.');
 assert(selected_count>0,'No runs match dataset_ids.');
-fit_curves=fit_curves(1:selected_count,:);
-relative_direct_curves=relative_direct_curves(1:selected_count,:);
 histories=histories(1:selected_count);
+gridt=rr2_time_grid(histories,1:selected_count,cfg.max_time);
+fit_curves=NaN(selected_count,numel(gridt));
+relative_direct_curves=NaN(selected_count,numel(gridt));
+for k=1:selected_count
+    h=histories{k}; if isempty(h) || isempty(h.t), continue; end
+    [t,ix]=unique(h.t,'last'); f=h.fit(ix);
+    relative=h.relative_residual_direct(ix);
+    relative(~isfinite(relative) | relative<0)=NaN;
+    if numel(t)==1
+        fit_curves(k,gridt==t(1))=f(1);
+        relative_direct_curves(k,gridt==t(1))=relative(1);
+    else
+        fit_curves(k,:)=interp1(t,f,gridt,'previous',NaN);
+        relative_direct_curves(k,:)=interp1(t,relative,gridt,'previous',NaN);
+    end
+end
 
 quality=struct2table(rows);
 quality.complete_pair=false(height(quality),1);
@@ -332,6 +334,7 @@ figures=[figures,history_output.figures];
 policy={ ...
     'Fitting trajectories prefer trace.fit_direct when present, otherwise trace.fit; both mean HALF the squared DATA residual, never trace.F.', ...
     'Direct fields are offline validation at genuinely recorded accepted points; original solver timestamps remain unchanged.', ...
+    'KKT trajectory trace.kkt_rel is the timed online stopping quantity; trace.kkt_rel_direct is separately labelled offline validation.', ...
     'Relative curves prefer saved relative_residual_direct; otherwise they use sqrt(2*selected fit)/norm(Y) for the actual observation scale.', ...
     'Explicit trace.is_accepted is authoritative; verified older producer schemas are documented per run.', ...
     'diagnostic_trace and candidate/trial objectives are never read.', ...

@@ -61,7 +61,8 @@ if isfile(selection_file)
 end
 save(selection_file,'selection','selected_methods');
 chosen=table(selected_methods(:),{specs.family}.',{specs.history}.', ...
-    'VariableNames',{'method','family','history'});
+    {specs.modification}.',{specs.gamma_rule}.', ...
+    'VariableNames',{'method','family','history','modification','gamma_rule'});
 writetable(chosen,fullfile(output_dir,'selected_methods.csv'));
 fid=fopen(fullfile(output_dir,'selection_policy.txt'),'w');
 assert(fid>=0,'Cannot write the manual selection record.');
@@ -69,7 +70,7 @@ guard=onCleanup(@()fclose(fid)); %#ok<NASGU>
 fprintf(fid,'Mode: author_selected\nChosen IDs: %s\n',strjoin(selected_methods,', '));
 fprintf(fid,'Reason: %s\n',selection.reason);
 fprintf(fid,'No automatic ranking, top-three rule, or added baseline is used.\n');
-fprintf(fid,'The author chooses the subset after reviewing the complete twelve-method tau plot.\n');
+fprintf(fid,'The author chooses the subset after reviewing the complete configured KKT tau plot.\n');
 fprintf(fid,'Screening targets and timing denominators remain those of the full stage-one comparison.\n');
 fprintf('Recorded author-selected methods: %s\n',strjoin(selected_methods,', '));
 end

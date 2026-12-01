@@ -14,11 +14,14 @@ switch lower(suite)
     otherwise
         error('RR2:Suite','Use paper, smoke, hard, ablation, or noiseless.');
 end
-% The formal comparison contains all eight family/history combinations,
-% two alternating baselines, and both all-at-once baselines.
-cfg.methods={'AHALS','HER','HC-BF','HC-AF','HA-BF','HA-AF', ...
-    'HFA-BF','HFA-AF','HFB-BF','HFB-AF','L-BFGS-B','GN'};
-cfg.stopping_rule='paper_relative_changes_v1';
+% 24 coefficient/modification/history configurations plus four baselines.
+% The six HC labels share an identical update and are recorded as such.
+cfg.methods=r4_method_ids();
+cfg.stopping_rule='projected_kkt_relative_v1';
+cfg.stop_tolerance=1e-6;
+cfg.kkt_target=cfg.stop_tolerance;
+cfg.profile_target='kkt';
+cfg.gamma_rule='previous_correction_budget_v1';
 cfg.halpern_safeguard=false; % Main comparison accepts each Halpern step directly.
 switch lower(profile)
     case 'legacy-paper'
@@ -39,21 +42,16 @@ if ~isempty(class_ids)
     assert(all(ismember(class_ids,available)),'Requested class ID does not belong to this suite.');
     cfg.cases=cfg.cases(ismember(available,class_ids));
 end
-% Preserve paper Eq. (51) for every solver: max(relative fit change,
-% relative change of every factor) <= epsilon_1. Classes 1/2 use 1e-6
-% and 5000 iterations; all remaining paper classes use 1e-8 and 1000.
-% rr2_run_synthetic runs one class per directory to retain both settings.
+% Preserve the paper's classwise iteration budgets, while replacing its
+% change-based stopping condition by the SAME KKT threshold in every class.
 if strcmpi(suite,'paper')
     caps=1000*ones(size(cfg.cases));
     caps(ismember([cfg.cases.id],[1,2]))=5000;
-    tolerances=1e-8*ones(size(cfg.cases));
-    tolerances(ismember([cfg.cases.id],[1,2]))=1e-6;
     if numel(unique(caps))>1
         error('RR2:SplitClasses', ...
             'Use rr2_run_synthetic for all classes, or select a class in rr2_config.');
     end
     cfg.max_iters=caps(1);
-    cfg.stop_tolerance=tolerances(1);
 end
 if strcmpi(suite,'noiseless')
     assert(all(arrayfun(@(s)all(s.noise_levels==0),cfg.cases)));
@@ -63,11 +61,10 @@ cfg.rr2_suite=suite;
 cfg.rr2_family='synthetic';
 cfg.rr2_note=['Corrected R4 algorithms and paired statistics; preserves the selected ', ...
     'objective profile, not a bitwise reproduction of archived figures.'];
-% A shared time budget is additional to Eq. (51), not its replacement.
-% KKT and absolute residuals are diagnostics; they do not independently stop
-% one solver. The median driver explicitly disables Eq. (51) for all of its
-% selected methods together and records that separate diagnostic policy.
-cfg.rr2_stopping_policy='common_paper_eq51_with_shared_budgets';
+% Shared time/iteration ceilings are resource limits, not convergence.
+% The median driver inherits this KKT rule unless fixed-budget mode is
+% explicitly requested for every selected method together.
+cfg.rr2_stopping_policy='common_kkt_each_outer_iterate_with_shared_budgets';
 if cfg.stop_tolerance==0, cfg.rr2_stopping_policy='common_budgets_only'; end
 cfg.suite=[strrep(profile,'-','_'),'_',suite];
 cfg.resume=true;

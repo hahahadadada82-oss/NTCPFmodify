@@ -1,91 +1,144 @@
 function report = r4_check_stopping(include_external)
-%R4_CHECK_STOPPING Check paper formula and its actual solver dispatch.
-% r4_check_stopping(false): independent formula cases and ten block methods.
-% r4_check_stopping(true): also require and execute both external engines.
-% Uses tiny problems, not publication experiments. No performance claims.
+%R4_CHECK_STOPPING Check one KKT rule at every actual outer point.
+% false: all 26 built-in configurations; true: all 28, including the native
+% external engines. Tiny deterministic checks, not publication experiments.
 if nargin<1, include_external=false; end
 r4_setup();
-saved_rng=rng; rng_guard=onCleanup(@()rng(saved_rng)); %#ok<NASGU>
 
-% Exact hand-computable cases distinguish the paper denominators, AND
-% condition, inclusive threshold and zero handling from the old formulas.
-[yes,s]=ntcpf_stopping_test({2,2},{1,2},2,1,0.5);
-assert(yes && s.relative_fit_change==0.5 && ...
-    isequal(s.relative_factor_changes,[0.5,0]), ...
-    'Use current denominators and <= at the tolerance boundary.');
-[yes,s]=ntcpf_stopping_test({0.1,1},{0.2,1},1e-5,2e-5,0.2);
-assert(~yes && abs(s.max_change-1)<1e-14, ...
-    'Do not replace small current denominators by max(1,denominator).');
-[yes,~]=ntcpf_stopping_test({1,1},{2,1},1,1,0.1);
-assert(~yes,'Small objective change alone must not stop.');
-[yes,~]=ntcpf_stopping_test({1,1},{1,1},1,2,0.1);
-assert(~yes,'Small factor changes alone must not stop.');
-[yes,s]=ntcpf_stopping_test({0,1},{0,1},0,0,1e-8);
-assert(yes && s.max_change==0,'An unchanged exact fit/zero factor must be defined.');
-[yes,s]=ntcpf_stopping_test({0,1},{1,1},0,1,1e-8);
-assert(~yes && isinf(s.max_change),'A nonzero change into zero needs another iterate.');
-[yes,s]=ntcpf_stopping_test({1,1},{1,1},1,1,0);
-assert(~yes && ~s.enabled,'Tolerance zero must disable accuracy stopping.');
-[yes,s]=ntcpf_stopping_test({1,1},{},1,[],1e-8);
-assert(~yes && ~s.checked,'The initial point is not an accepted outer step.');
-[~,a]=ntcpf_stopping_test({2,2},{1,2},2,1,0.5);
-[~,b]=ntcpf_stopping_test({2,2},{1,2},4,2,0.5);
-assert(a.relative_fit_change==b.relative_fit_change, ...
-    'Half and full squared residuals must yield the same relative change.');
-% Constrained stationarity allows a positive gradient at a zero variable.
-x=[0;1]; gradient=[2;0];
-assert(norm(x-max(0,x-gradient))==0 && norm(gradient)>0);
-gradient=[-2;0]; assert(norm(x-max(0,x-gradient))>0);
+% Hand-computable orthant KKT cases distinguish boundary stationarity from
+% an unconstrained gradient norm, and check normalization/zero handling.
+[yes,s]=ntcpf_kkt_test([0;1],[2;0],1e-6);
+assert(yes && s.kkt_abs==0 && s.kkt_rel==0 && s.checked);
+[yes,s]=ntcpf_kkt_test([0;1],[-2;0],1e-6);
+assert(~yes && s.kkt_abs==2 && s.kkt_rel==2);
+[yes,s]=ntcpf_kkt_test([2;0],[1;3],0.5);
+assert(yes && s.kkt_rel==0.5,'The common threshold must be inclusive.');
+[yes,s]=ntcpf_kkt_test(0.1,0.01,0.02);
+assert(yes && s.kkt_rel==0.01,'Normalize by max(1,norm(x)).');
+[yes,s]=ntcpf_kkt_test([0;0],[2;3],1e-6);
+assert(yes && s.factor_norm==0 && s.kkt_rel==0);
+[yes,s]=ntcpf_kkt_test([-1;0],[0;0],1e6);
+assert(~yes && ~s.feasible,'An infeasible point cannot pass KKT stopping.');
+[yes,s]=ntcpf_kkt_test([1;0],[0;NaN],1e6);
+assert(~yes && ~s.finite);
+[yes,s]=ntcpf_kkt_test([2;0],[1;3],0);
+assert(~yes && ~s.enabled && s.checked && s.kkt_rel==0.5, ...
+    'Tolerance zero disables termination, not monitoring.');
+[yes,s]=ntcpf_kkt_test({[2;0],1},{[1;3],0},0.5);
+assert(yes && abs(s.kkt_rel-1/sqrt(5))<eps);
 
 for class_id=1:10
     c=rr2_config('legacy-paper','paper',class_id);
-    expected=1e-8; cap=1000;
-    if class_id<=2, expected=1e-6; cap=5000; end
-    assert(c.stop_tolerance==expected && c.max_iters==cap && ...
-        strcmp(c.stopping_rule,'paper_relative_changes_v1'));
+    cap=1000; if class_id<=2, cap=5000; end
+    assert(c.stop_tolerance==1e-6 && c.kkt_target==1e-6 && c.max_iters==cap && ...
+        strcmp(c.stopping_rule,'projected_kkt_relative_v1'));
+    assert(numel(c.methods)==28,'Every class must expose the same 28 settings.');
 end
+default_options=r4_options();
+assert(default_options.stop_tolerance==1e-6);
 
-rng(91352,'twister');
-Y=0.2+rand(4,5,3); % Generic non-exact rank-two fit avoids a zero denominator.
-problem=r4_problem(Y,2,1e-4);
-U0={0.2+rand(4,2),0.2+rand(5,2),0.2+rand(3,2)};
-methods=r4_method_ids();
-if ~include_external, methods=methods(1:10); end
+% The deliberately oversized initial factors give a positive initial KKT
+% residual and a visible reduction on this small rank-one fitting problem.
+Y=reshape(0.08+(1:8)/400,[2,2,2]);
+problem=r4_problem(Y,1,1e-4);
+U0={ones(2,1),ones(2,1),ones(2,1)};
+methods=r4_method_ids(); specs=r4_method_specs(methods);
+if ~include_external
+    methods=methods(~[specs.is_external]); specs=r4_method_specs(methods);
+end
 r4_dependencies(methods,true);
-cfg=r4_config('smoke'); cfg.max_time=20; cfg.max_iters=6;
-cfg.inner_iters=5; cfg.store_trace_factors=true;
-cfg.halpern_safeguard=false; cfg.trace_objective=true;
-cfg.check_interval=5; % The shared stop must still be checked at iteration 1.
-% Huge legacy thresholds would stop the old external adapters immediately.
-% They must now be diagnostic/ignored settings for every method.
+cfg=r4_config('smoke'); cfg.max_time=Inf; cfg.max_iters=4;
+cfg.inner_iters=3; cfg.store_trace_factors=true; cfg.trace=true;
+cfg.halpern_safeguard=false; cfg.trace_objective=true; cfg.check_interval=50;
+% These obsolete native tolerances must not replace the common criterion.
 cfg.gtol=1e100; cfg.ftol=0.9; cfg.xtol=0.9;
-checks=repmat(struct('method','','first_step_status','', ...
-    'budget_status','','budget_iterations',0),1,numel(methods));
+initial=r4_metrics(U0,problem);
+assert(initial.kkt_rel>0);
+checks=repmat(struct('method','','initial_stop_iteration',NaN, ...
+    'budget_status','','budget_iterations',0,'crossing_tolerance',NaN, ...
+    'first_crossing_iteration',NaN,'noncheckpoint_stop_checked',false),1,numel(methods));
 for k=1:numel(methods)
-    cfg.stop_tolerance=1e3; cfg.max_iters=6;
-    result=run_one(problem,U0,cfg,methods{k});
-    assert(strcmp(result.status,'stopping_tolerance') && result.stopping.satisfied, ...
-        'A method did not use the common outer criterion.');
-    assert(result.trace.iter(end)==1, ...
-        'Common stop must be checked after the first actual accepted outer step.');
-    assert(~isequal(r4_pack(result.factors),r4_pack(U0)), ...
-        'An initial-point diagnostic was mistaken for an outer step.');
-    assert(result.stopping.tolerance==cfg.stop_tolerance);
-    r4_check_trace_factors(result,problem,U0);
-    checks(k).method=methods{k}; checks(k).first_step_status=result.status;
+    method=methods{k}; checks(k).method=method;
+    cfg.stop_tolerance=2*initial.kkt_rel;
+    at_start=run_one(problem,U0,cfg,method);
+    assert(strcmp(at_start.status,'stopping_tolerance') && at_start.stopping.satisfied);
+    assert(at_start.trace.iter(end)==0 && isequal(r4_pack(at_start.factors),r4_pack(U0)), ...
+        'A qualifying initial point must stop before any outer step.');
+    r4_check_trace_factors(at_start,problem,U0);
+    checks(k).initial_stop_iteration=0;
 
-    cfg.stop_tolerance=0; cfg.max_iters=2;
-    budget=run_one(problem,U0,cfg,methods{k});
-    assert(~budget.stopping.satisfied && ~strcmp(budget.status,'stopping_tolerance'), ...
-        'A disabled common stopping test terminated a budget diagnostic.');
-    assert(budget.trace.iter(end)==2, ...
-        'Legacy gtol/ftol/xtol unexpectedly stopped a method before the common budget.');
+    cfg.stop_tolerance=0;
+    budget=run_one(problem,U0,cfg,method);
+    assert(~budget.stopping.satisfied && budget.stopping.checked && ...
+        ~budget.stopping.enabled && ~strcmp(budget.status,'stopping_tolerance'));
+    assert(all(isfinite(budget.trace.kkt_rel)),'Disabled termination lost KKT monitoring.');
+    if ~specs(k).is_external
+        assert(budget.trace.iter(end)==cfg.max_iters, ...
+            'A built-in method stopped before the finite test budget.');
+    else
+        % A native exact-stagnation or machine safeguard is not a false
+        % common-KKT success, and need not be forced past its own return.
+        assert(budget.trace.iter(end)>0 && budget.trace.iter(end)<=cfg.max_iters);
+    end
+    r4_check_trace_factors(budget,problem,U0);
     checks(k).budget_status=budget.status;
     checks(k).budget_iterations=budget.trace.iter(end);
+
+    [threshold,expected_iteration,expected_x]=crossing_target(budget.trace);
+    cfg.stop_tolerance=threshold;
+    stopped=run_one(problem,U0,cfg,method);
+    assert_first_crossing(stopped,threshold,expected_iteration,expected_x,problem,U0);
+    checks(k).crossing_tolerance=threshold;
+    checks(k).first_crossing_iteration=expected_iteration;
+
+    if specs(k).is_halpern
+        % q=50 exceeds the whole four-step run. Neither a tolerance stop
+        % nor the iteration budget may manufacture an acceptance check or
+        % discard the actual point in favor of the initial checkpoint.
+        guarded_cfg=cfg; guarded_cfg.halpern_safeguard=true;
+        guarded=run_one(problem,U0,guarded_cfg,method);
+        assert_first_crossing(guarded,threshold,expected_iteration,expected_x,problem,U0);
+        assert(guarded.details.num_checks==0 && isempty(guarded.details.checkpoint_iters));
+        assert(~guarded.details.returned_is_checkpoint && ...
+            guarded.details.returned_iteration==expected_iteration);
+        guarded_cfg.stop_tolerance=0;
+        guarded_budget=run_one(problem,U0,guarded_cfg,method);
+        assert(guarded_budget.trace.iter(end)==4 && guarded_budget.details.num_checks==0);
+        assert(isempty(guarded_budget.details.checkpoint_iters) && ...
+            ~guarded_budget.details.returned_is_checkpoint);
+        assert(norm(r4_pack(guarded_budget.factors)-r4_pack(budget.factors))<1e-12);
+        r4_check_trace_factors(guarded_budget,problem,U0);
+        checks(k).noncheckpoint_stop_checked=true;
+    end
 end
 report=struct('passed',true,'covered_methods',{methods}, ...
-    'rule','paper_relative_changes_v1','checks',checks);
+    'rule','projected_kkt_relative_v1','checks',checks);
 disp(report);
+end
+
+function [threshold,iteration,x]=crossing_target(trace)
+[iterations,index]=unique(trace.iter(:),'stable');
+values=trace.kkt_rel(index);
+positive=iterations>0;
+assert(any(positive),'The short diagnostic produced no actual outer point.');
+best=min(values(positive)); initial=values(1);
+assert(best<initial-64*eps*max(1,initial), ...
+    'The deterministic diagnostic must contain a KKT decrease before selecting a crossing target.');
+threshold=best+0.5*(initial-best);
+hit=find(values<=threshold,1,'first');
+assert(hit>1 && all(values(1:hit-1)>threshold));
+iteration=iterations(hit); x=trace.x(:,index(hit));
+end
+
+function assert_first_crossing(result,threshold,iteration,expected_x,problem,U0)
+assert(strcmp(result.status,'stopping_tolerance') && result.stopping.satisfied);
+assert(result.stopping.tolerance==threshold && result.trace.iter(end)==iteration, ...
+    'The solver did not stop at the first actual KKT threshold crossing.');
+earlier=result.trace.iter<iteration;
+assert(all(result.trace.kkt_rel(earlier)>threshold) && result.trace.kkt_rel(end)<=threshold);
+assert(norm(r4_pack(result.factors)-expected_x)<=1e-10*max(1,norm(expected_x)), ...
+    'The returned point is not the point at which KKT stopping was detected.');
+r4_check_trace_factors(result,problem,U0);
 end
 
 function result=run_one(problem,U0,cfg,method)

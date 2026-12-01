@@ -30,34 +30,39 @@ if opts.store_trace_factors, trace.x=zeros(numel(x0),0); end
 work = struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'reconstructions',0,'hessian_vector_products',0, ...
     'preconditioner_applications',0,'iterations',NaN, ...
-    'known_common_mttkrp_calls',0,'known_common_reconstructions',0);
+    'known_common_mttkrp_calls',0,'known_common_reconstructions',0, ...
+    'kkt_checks',0,'gradient_cache_hits',0);
 stop_reason = '';
 native_output = struct;
+native_status = 'not_called';
 accepted_changes = 0;
 accepted_outer_events = 0;
 preconditioner_shift_max = 0;
 last_x = x0;
 [initial_F,initial_g,initial_aux] = r4_objective(x0,problem);
-[~,stopping] = ntcpf_stopping_test(U0,{},initial_aux.fit,[],opts.stop_tolerance);
+[initial_stop,stopping] = ntcpf_kkt_test(x0,initial_g,opts.stop_tolerance);
+work.kkt_checks = 1;
 work.objective_evals = 1; work.gradient_evals = 1;
 work.known_common_mttkrp_calls = initial_aux.mttkrp_count;
 work.known_common_reconstructions = initial_aux.reconstructions;
 work.mttkrp_calls = initial_aux.mttkrp_count;
 work.reconstructions = initial_aux.reconstructions;
 last_F = initial_F; last_g = initial_g; last_fit = initial_aux.fit;
-append_trace(0,last_F,last_fit,projected_kkt(last_x,last_g));
+append_trace(toc(run_timer),last_F,last_fit,stopping.relative_residual);
 eval_x = []; eval_F = NaN; eval_fit = NaN; eval_residual = [];
 linearization_x = []; linearization_grams = {};
 preconditioner = cell(1,problem.order);
 
-% Use the common paper criterion at accepted iterates. Zero native
+% Use the common projected-KKT criterion at accepted iterates. Zero native
 % tolerances retain only the engine's exact-stagnation/machine safeguards;
 % a return caused solely by these is recorded separately from convergence.
 native_options = struct('MaxIter',opts.max_iters,'TolFun',0, ...
     'TolX',0,'TolAbs',0,'Display',0, ...
     'CGMaxIter',opts.cg_max_iters,'CGTol',opts.cg_tol, ...
     'PlaneSearch',false,'JHasFullRank',false);
-if toc(run_timer) >= opts.max_time
+if initial_stop
+    stop_reason = 'stopping_tolerance';
+elseif toc(run_timer) >= opts.max_time
     stop_reason = 'time_limit';
 else
     try
@@ -67,6 +72,7 @@ else
         upper = cellfun(@(A)inf(size(A)),U0,'UniformOutput',false);
         [returned_U,native_output] = nlsb_gndl( ...
             @objective,callbacks,lower,upper,U0,native_options);
+        native_status = native_label(native_output);
         returned_U = real_factors(returned_U);
         returned_x = r4_pack(returned_U);
         % The final accepted step can terminate before the next JHF call.
@@ -84,16 +90,18 @@ else
             returned_event = true;
         end
         if returned_changed
-            [F,g,aux] = r4_objective(returned_x,problem);
-            work.objective_evals = work.objective_evals+1;
-            work.gradient_evals = work.gradient_evals+1;
-            work.known_common_mttkrp_calls = work.known_common_mttkrp_calls+aux.mttkrp_count;
-            work.known_common_reconstructions = work.known_common_reconstructions+aux.reconstructions;
-            work.mttkrp_calls = work.mttkrp_calls+aux.mttkrp_count;
-            work.reconstructions = work.reconstructions+aux.reconstructions;
-            accept(returned_x,F,g,aux.fit,false,true);
-        elseif returned_event
-            accept(returned_x,last_F,last_g,last_fit,false,true);
+            % A native return can occur immediately after its last accepted
+            % objective evaluation, before requesting that point's JHF.
+            % Reuse this residual to finish the required gradient. Never
+            % reconstruct the tensor again only to apply the stopping test.
+            if ~isequal(returned_x,eval_x)
+                error('R4:GNFinalCache', ...
+                    'Tensorlab returned an accepted point absent from its objective cache.');
+            end
+            g = cached_residual_gradient(returned_U);
+            accept(returned_x,eval_F,g,eval_fit,false,true);
+        else
+            accept(returned_x,last_F,last_g,last_fit,false,returned_event);
         end
         if isempty(stop_reason)
             if toc(run_timer) >= opts.max_time
@@ -110,19 +118,23 @@ else
         end
     catch exception
         if isempty(stop_reason), rethrow(exception); end
+        native_status = ['adapter_',stop_reason];
     end
 end
-append_trace(toc(run_timer),last_F,last_fit,projected_kkt(last_x,last_g));
+append_trace(toc(run_timer),last_F,last_fit,stopping.relative_residual);
 runtime = toc(run_timer);
 trace.t(end) = runtime;
 factors = r4_unpack(last_x,problem);
 validation_clock = tic;
 metrics = r4_metrics(factors,problem);
 validation_time = toc(validation_clock);
-trace.F(end) = metrics.objective;
-trace.fit(end) = metrics.fit;
-trace.kkt_rel(end) = metrics.kkt_rel;
-if isfield(native_output,'iterations'), work.iterations = native_output.iterations; end
+% Keep timed online values in the trace. Independent validation below must
+% not backdate a KKT threshold crossing or overwrite the stop decision.
+if isfield(native_output,'iterations')
+    work.iterations = native_output.iterations;
+else
+    work.iterations = accepted_outer_events;
+end
 work.function_evaluations = work.objective_evals;
 work.gradient_evaluations = work.gradient_evals;
 work.mttkrp = work.mttkrp_calls;
@@ -130,6 +142,7 @@ details = struct('engine','Tensorlab nlsb_gndl bound-constrained Gauss-Newton', 
     'entry_point','nlsb_gndl (direct six-argument API)', ...
     'dependency',dependency,'tensorlab_root',tensorlab_root, ...
     'options',opts,'native_options',native_options,'native_output',native_output, ...
+    'native_status',native_status, ...
     'xi',problem.xi,'accepted_changes_observed',accepted_changes, ...
     'accepted_outer_events_observed',accepted_outer_events, ...
     'preconditioner','CP block-Jacobi Cholesky solves with xi*I', ...
@@ -138,14 +151,15 @@ details = struct('engine','Tensorlab nlsb_gndl bound-constrained Gauss-Newton', 
     'preconditioner_shift_max',preconditioner_shift_max, ...
     'trace_policy','JHF is evaluated at the current accepted point; trial objectives are not logged as accepted.', ...
     'time_limit_policy','Checked at objective/gradient/JHJx/preconditioner callbacks; an individual operation may overrun the budget.', ...
-    'stopping_rule','paper_relative_changes_v1', ...
+    'stopping_rule','projected_kkt_relative_v1', ...
     'stop_tolerance',opts.stop_tolerance,'stopping',stopping, ...
     'native_stop_policy','TolFun=TolX=TolAbs=0; exact native stagnation and machine safeguards may still stop before the common criterion and are reported separately.', ...
-    'kkt_policy','Projected-gradient values are diagnostics only; gtol, ftol and xtol do not trigger adapter stopping.', ...
+    'kkt_policy','The initial point and every accepted outer point use the common normalized projected-gradient residual. JHF gradients are reused; a final accepted point reuses its objective residual if its JHF was not yet requested.', ...
+    'validation_policy','Final metrics are independent untimed validation; trace values and stopping status retain the timed online computations.', ...
     'validation_time',validation_time);
 details.trace_storage=struct('enabled',opts.store_trace_factors, ...
     'overhead_in_runtime',true,'policy','trace.x stores current accepted gradient points and an accepted final return; no trust-region trials.');
-details.trace_iteration_definition='Number of observed changes of the accepted point; not trust-region trial attempts.';
+details.trace_iteration_definition='Number of confirmed accepted outer events; not trust-region trial attempts.';
 details.halpern_safeguard=false; details.acceptance_mode='gn_native_trust_region';
 result = struct('method','GN','factors',{factors},'trace',trace, ...
     'metrics',metrics,'status',stop_reason,'runtime',runtime, ...
@@ -177,6 +191,24 @@ result.halpern_safeguard=false; result.acceptance_mode='gn_native_trust_region';
         % nlsb_gndl evaluates F at this accepted point first. Retain a
         % defensive cache refresh if a compatible release changes that order.
         if ~isequal(x,eval_x), objective(U); end
+        if isequal(x,last_x)
+            % The initial full gradient and any repeated current-point
+            % request are already available. A trial residual never enters
+            % this accepted-gradient cache.
+            g = last_g;
+            work.gradient_cache_hits = work.gradient_cache_hits+1;
+        else
+            g = cached_residual_gradient(U);
+        end
+        accept(x,eval_F,g,eval_fit,true,~isequal(x,last_x));
+        refresh_linearization(U,x);
+        check_time();
+    end
+
+    function g = cached_residual_gradient(U)
+        % The engine itself requested this gradient at an accepted point,
+        % or just returned that point before its next JHF callback. The
+        % scalar objective's cached residual supplies every contraction.
         G = cell(1,problem.order);
         for n = 1:problem.order
             G{n} = full(mtkrprod(eval_residual,U,n))+problem.xi*U{n};
@@ -185,9 +217,6 @@ result.halpern_safeguard=false; result.acceptance_mode='gn_native_trust_region';
         work.gradient_evals = work.gradient_evals+1;
         work.mttkrp_calls = work.mttkrp_calls+problem.order;
         if any(~isfinite(g)), error('R4:NonfiniteObjective','Tensorlab evaluated a nonfinite gradient.'); end
-        accept(x,eval_F,g,eval_fit,true,~isequal(x,last_x));
-        refresh_linearization(U,x);
-        check_time();
     end
 
     function y = hessian_product(U,v)
@@ -249,20 +278,21 @@ result.halpern_safeguard=false; result.acceptance_mode='gn_native_trust_region';
     function accept(x,F,g,fit,may_stop,outer_event)
         changed = ~isequal(x,last_x);
         if changed, accepted_changes = accepted_changes+1; end
-        common_stop = false;
         if outer_event
             accepted_outer_events = accepted_outer_events+1;
-            [common_stop,stopping] = ntcpf_stopping_test( ...
-                r4_unpack(x,problem),r4_unpack(last_x,problem), ...
-                fit,last_fit,opts.stop_tolerance);
         end
+        % KKT depends on the current point, so repeated-current/final
+        % requests can be checked without fabricating a zero-step event.
+        [common_stop,stopping] = ntcpf_kkt_test(x,g,opts.stop_tolerance);
+        work.kkt_checks = work.kkt_checks+1;
         last_x = x; last_F = F; last_g = g; last_fit = fit;
-        kkt = projected_kkt(x,g);
-        if opts.trace && changed, append_trace(toc(run_timer),F,fit,kkt); end
+        if opts.trace && outer_event
+            append_trace(toc(run_timer),F,fit,stopping.relative_residual);
+        end
         if common_stop
             stop_reason = 'stopping_tolerance';
             if may_stop
-                error('R4:ControlledStop','Common paper stopping criterion reached.');
+                error('R4:ControlledStop','Common projected-KKT stopping criterion reached.');
             end
         end
     end
@@ -288,12 +318,22 @@ result.halpern_safeguard=false; result.acceptance_mode='gn_native_trust_region';
         trace.F(end+1,1) = F;
         trace.fit(end+1,1) = fit;
         trace.kkt_rel(end+1,1) = kkt;
-        trace.iter(end+1,1) = accepted_changes;
+        trace.iter(end+1,1) = accepted_outer_events;
         trace.is_accepted(end+1,1) = true;
         if opts.store_trace_factors, trace.x(:,end+1)=last_x; end
     end
 
-    function kkt = projected_kkt(x,g)
-        kkt = norm(x-max(0,x-g))/max(1,norm(x));
+    function label = native_label(output)
+        if ~isfield(output,'info')
+            label = 'native_return';
+            return;
+        end
+        switch output.info
+            case 1, label = 'native_function_stagnation';
+            case 2, label = 'native_step_stagnation';
+            case 3, label = 'native_iteration_limit';
+            case 4, label = 'native_absolute_objective';
+            otherwise, label = sprintf('native_info_%g',output.info);
+        end
     end
 end

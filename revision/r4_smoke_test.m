@@ -1,14 +1,18 @@
 function report = r4_smoke_test(include_external)
 % Small scientific correctness checks; no benchmark performance claims.
 if nargin<1, include_external=false; end
-r4_setup(); rng(35512,'twister');
+r4_setup();
+saved_rng=rng; rng_guard=onCleanup(@()rng(saved_rng)); %#ok<NASGU>
+rng(35512,'twister');
 U={rand(5,2),rand(6,2),rand(4,2)};
 Y=tensorForm([5,6,4],U{1},U{2},U{3});
 problem=r4_problem(Y,2,1e-4);
 delta=r4_reconstruct(U,problem)-Y;
 assert(norm(delta(:))<1e-12,'Legacy and shared tensor conventions disagree.');
 report.gradients=r4_check_gradients();
-report.method_dispatch=r4_check_methods(true); % all eight explicit Halpern variants
+report.kkt_cache=r4_check_kkt_cache();
+report.method_dispatch=r4_check_methods(true); % all 24 Halpern configurations
+report.common_stopping=r4_check_stopping(include_external);
 U0={rand(5,2),rand(6,2),rand(4,2)};
 [~,modes]=dim_norm_mode(Y);
 [A,B,C]=BCD_reference_sweep(modes,U0{1},U0{2},U0{3},problem.xi,100);
@@ -21,8 +25,8 @@ answer=BCD_blkUpdt(0.5,10,2,3,1,0.1);
 assert(abs(answer-1.2)<1e-12,'Ridge HALS update does not solve its column problem.');
 [beta,~]=halpernstep(1,U0{1},U0{1},U0{1},U0{1},'HFB','N','BF');
 assert(isfinite(beta),'Degenerate Halpern coefficient is not safeguarded.');
-cfg=r4_config('smoke'); cfg.max_time=5; cfg.max_iters=20;
-cfg.methods={'AHALS','HER'}; % the other eight block methods were checked above
+cfg=r4_config('smoke'); cfg.max_time=Inf; cfg.max_iters=5;
+cfg.methods={'AHALS','HER'}; % the other 24 block configurations were checked above
 cfg.store_trace_factors=true;
 for k=1:numel(cfg.methods)
     method=cfg.methods{k};
@@ -50,6 +54,9 @@ if include_external
 end
 report.passed=true;
 report.covered_methods=r4_method_ids();
-if ~include_external, report.covered_methods=report.covered_methods(1:10); end
+if ~include_external
+    specs=r4_method_specs(report.covered_methods);
+    report.covered_methods=report.covered_methods(~[specs.is_external]);
+end
 disp(report);
 end

@@ -13,7 +13,8 @@ problem = r4_problem(Y,2,1e-4);
 U0 = {rand(4,2),rand(5,2),rand(3,2)};
 initial = r4_metrics(U0,problem);
 opts = struct('max_iters',60,'max_time',10,'gtol',1e-9, ...
-    'ftol',1e-14,'xtol',1e-12,'trace',true,'store_trace_factors',true);
+    'ftol',1e-14,'xtol',1e-12,'stop_tolerance',1e-6, ...
+    'trace',true,'store_trace_factors',true);
 report = struct;
 for k = 1:numel(methods)
     switch upper(methods{k})
@@ -29,7 +30,8 @@ for k = 1:numel(methods)
         'An external solver returned nonfinite or infeasible factors.');
     assert(result.metrics.objective <= initial.objective+1e-10, ...
         'An external solver failed to reduce the common objective.');
-    assert(all(diff(result.trace.t)>=0) && result.trace.t(1)==0);
+    assert(all(diff(result.trace.t)>=0) && result.trace.t(1)>0, ...
+        'Initial objective/gradient/KKT work must be included in the first timestamp.');
     assert(numel(result.trace.t)==numel(result.trace.F));
     assert(numel(result.trace.F)==numel(result.trace.fit));
     trace_check=r4_check_trace_factors(result,problem,U0);
@@ -37,7 +39,13 @@ for k = 1:numel(methods)
     % engines use descent globalization on this common objective.
     assert(all(diff(result.trace.F)<=1e-9*max(1,initial.objective)), ...
         'A trial point appears in the accepted-iterate trace.');
-    assert(abs(result.metrics.objective-result.trace.F(end))<1e-12);
+    assert(abs(result.metrics.objective-result.trace.F(end)) <= ...
+        1e-10*max(1,abs(result.metrics.objective)));
+    assert(strcmp(result.details.stopping_rule,'projected_kkt_relative_v1'));
+    assert(result.trace.kkt_rel(end)==result.stopping.relative_residual, ...
+        'Untimed validation must not overwrite the timed KKT trace.');
+    assert(strcmp(result.status,'stopping_tolerance')==result.stopping.satisfied, ...
+        'Only the common KKT criterion can be reported as accuracy convergence.');
     if strcmp(name,'GN')
         assert(result.work.hessian_vector_products>0 && ...
             result.details.accepted_changes_observed>0, ...

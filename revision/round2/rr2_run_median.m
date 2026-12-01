@@ -1,15 +1,25 @@
-function outdirs = rr2_run_median(main_dirs,selected_methods,output_root)
+function outdirs = rr2_run_median(main_dirs,selected_methods,output_root,options)
 %RR2_RUN_MEDIAN Stage two: author-selected methods, fixed tensor, all starts.
 % outdirs=rr2_run_median(main_dirs(1:6),chosen,median_root)
 % Reruns ONLY dataset 1 using the exact saved Y and U0 from the main batch.
 % Accepted factors are temporarily recorded, then evaluated offline for the
 % original and new median metrics. This is a diagnostic-timing experiment;
-% its times never replace the twelve-method performance profile.
-% In this diagnostic only, Eq. (51) is disabled for every selected solver.
-% Parent time/iteration budgets remain shared. Native numerical termination
-% remains visible; no method is reported as running past its actual history.
+% its times never replace the main 28-configuration performance profile.
+% Default: inherit the parent KKT tolerance and budgets for every method.
+% Explicit options.fixed_budget=true disables accuracy stopping for ALL
+% selected methods in a separate, labelled diagnostic directory.
 % Call rr2_plot_accuracy(outdirs{k},1,chosen) after completion.
 
+if nargin<4, options=struct; end
+assert(isstruct(options) && isscalar(options) && ...
+    all(ismember(fieldnames(options),{'fixed_budget'})), ...
+    'Only the explicit fixed_budget option is supported.');
+fixed_budget=false;
+if isfield(options,'fixed_budget'), fixed_budget=options.fixed_budget; end
+assert(isscalar(fixed_budget) && ...
+    (islogical(fixed_budget) || (isnumeric(fixed_budget) && any(fixed_budget==[0,1]))), ...
+    'fixed_budget must be scalar true or false.');
+fixed_budget=logical(fixed_budget);
 root=r4_setup();
 if ischar(main_dirs) || isstring(main_dirs), main_dirs=cellstr(main_dirs); end
 selected_methods=cellstr(string(selected_methods(:))).';
@@ -48,8 +58,15 @@ for c=1:numel(main_dirs)
     cfg.datasets=1;
     cfg.store_trace_factors=true;
     cfg.trace_objective=true;
-    cfg.stop_tolerance=0;
-    cfg.rr2_stopping_policy='common_budgets_only_median_diagnostic';
+    assert(strcmp(cfg.stopping_rule,'projected_kkt_relative_v1') && ...
+        strcmp(cfg.gamma_rule,'previous_correction_budget_v1'), ...
+        'Use a new KKT and N/E/R parent batch, not archived results.');
+    cfg.rr2_median_fixed_budget=fixed_budget;
+    cfg.rr2_stopping_policy='common_kkt_each_outer_iterate_with_shared_budgets';
+    if fixed_budget
+        cfg.stop_tolerance=0;
+        cfg.rr2_stopping_policy='common_budgets_only_median_explicit';
+    end
     cfg.rr2_family='median_diagnostic';
     cfg.rr2_suite='author_selected_median';
     cfg.suite='author_selected_median';
@@ -74,9 +91,10 @@ for c=1:numel(main_dirs)
         policy=[ ...
             'Fixed parent dataset 1 and every parent start; the author-selected subset is used unchanged. ', ...
             'Same Y/U0, objective, acceptance rules and parent time/iteration budgets. ', ...
-            'Paper Eq. (51) is disabled for ALL selected methods (stop_tolerance=0); parent_cfg retains the original threshold. ', ...
+            'By default the parent common per-outer-iterate KKT tolerance is retained. ', ...
+            'Only explicit rr2_median_fixed_budget=true disables accuracy stopping for every selected method together. ', ...
             'Accepted-factor logging is enabled for this diagnostic; numerical stops remain explicit and histories are not extrapolated. ', ...
-            'Offline metrics have separate timing; the twelve-method main profile remains the speed-screening result.'];
+            'Offline metrics have separate timing; the complete main profile remains the speed-screening result.'];
         save(manifest_file,'cfg','parent_cfg','parent_dir','selected_methods','signature', ...
             'source_signature','environment','policy');
     end
@@ -131,6 +149,9 @@ for c=1:numel(main_dirs)
             result.method_spec=method_spec;
             result.method_family=method_spec.family;
             result.method_history=method_spec.history;
+            result.method_modification=method_spec.modification;
+            result.gamma_rule=method_spec.gamma_rule;
+            result.method_trajectory_id=method_spec.trajectory_id;
             result.method_canonical_id=method_spec.canonical_id;
             result.factor_recovery=r4_factor_error(result.factors,data.Utrue);
             result.parent_result_sha256=rr2_file_sha256(parent_result_file);

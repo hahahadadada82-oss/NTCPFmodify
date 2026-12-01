@@ -19,9 +19,10 @@ if any(~isfinite(U(:))) || any(~isfinite(V(:))) || any(~isfinite(W(:)))
 end
 extra = 0;
 if isempty(cache)
-    Q = (U'*U).*(V'*V);
+    GU=U'*U; GV=V'*V;
+    Q = GU.*GV;
     P = ntcpf_mode_rhs(3,Y_mode,U,V,W);
-    cache = struct('mode',3,'P',P,'Q',Q,'U',U,'V',V);
+    cache = struct('mode',3,'P',P,'Q',Q,'U',U,'V',V,'Ugram',GU,'Vgram',GV);
     extra = 1;
 else
     required = {'mode','P','Q','U','V'};
@@ -37,17 +38,25 @@ end
 if ~isequal(size(P),size(W)) || ~isequal(size(Q),[size(W,2),size(W,2)])
     error('ntcpf_regobjective:InvalidCacheDimensions','Invalid objective cache dimensions.');
 end
+if ~isfield(cache,'Ugram'), cache.Ugram=U'*U; end
+if ~isfield(cache,'Vgram'), cache.Vgram=V'*V; end
+if ~isfield(cache,'current_W') || ~isequal(cache.current_W,W) || ~isfield(cache,'Wgram')
+    cache.Wgram=W'*W;
+end
+cache.current_W=W;
 cross_term = sum(W(:).*P(:));
-model_norm2 = sum(sum((W'*W).*Q));
+model_norm2 = sum(sum(cache.Wgram.*Q));
 f = 0.5*normY2-cross_term+0.5*model_norm2;
 roundoff_scale = 0.5*normY2+abs(cross_term)+0.5*abs(model_norm2);
 roundoff_bound = 128*eps(class(W))*max(1,roundoff_scale);
 raw_f = f;
 direct_residual = false;
+cache.residual3=[];
 if f <= roundoff_bound
     residual = Y_mode{3}-W*kr(U,V)';
     f = 0.5*sum(residual(:).*residual(:));
     direct_residual = true;
+    cache.residual3=residual;
 end
 penalty = 0.5*xi*(norm(U,'fro')^2+norm(V,'fro')^2+norm(W,'fro')^2);
 F = f+penalty;

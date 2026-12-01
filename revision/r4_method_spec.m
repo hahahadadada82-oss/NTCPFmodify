@@ -1,9 +1,11 @@
 function spec = r4_method_spec(method,legacy_history)
-%R4_METHOD_SPEC Resolve a method ID into its actual solver/history settings.
-% Explicit HC/HA/HFA/HFB-BF/-AF IDs override legacy_history. Bare family
-% names remain supported and use legacy_history (BF when omitted).
+%R4_METHOD_SPEC Resolve solver, N/E/R reference modification, and history.
+% Explicit FAMILY-BF/AF IDs mean N; FAMILY-E/R-BF/AF select the modification.
+% FAMILY-N-BF/AF is also accepted as an alias of the old N ID. Bare family
+% names remain N and use legacy_history (BF when omitted).
 % id preserves the normalized requested ID for old result/manifest schemas;
-% canonical_id always identifies the effective family and history.
+% canonical_id identifies the declared family/modification/history setting.
+% trajectory_id collapses the six history/modification-independent HC labels.
 if nargin<2 || isempty(legacy_history), legacy_history='BF'; end
 if isstring(method)
     assert(isscalar(method),'R4:MethodType','Method must be a scalar string.');
@@ -14,7 +16,8 @@ if ~ischar(method) || ~isrow(method) || isempty(strtrim(method))
 end
 id=upper(strtrim(method));
 spec=struct('id',id,'canonical_id',id,'display_id',id,'family','', ...
-    'history','','is_halpern',false,'is_external',false,'legacy_alias',false);
+    'history','','modification','N','gamma_rule','not_applicable', ...
+    'trajectory_id',id,'is_halpern',false,'is_external',false,'legacy_alias',false);
 if any(strcmp(id,{'AHALS','HER','L-BFGS-B','GN'}))
     spec.family=id;
     spec.is_external=any(strcmp(id,{'L-BFGS-B','GN'}));
@@ -23,16 +26,35 @@ end
 parts=regexp(id,'^(HC|HA|HFA|HFB)-(BF|AF)$','tokens','once');
 if ~isempty(parts)
     spec.family=parts{1}; spec.history=parts{2}; spec.is_halpern=true;
+    spec=complete_halpern(spec);
+    return;
+end
+parts=regexp(id,'^(HC|HA|HFA|HFB)-(N|E|R)-(BF|AF)$','tokens','once');
+if ~isempty(parts)
+    spec.family=parts{1}; spec.modification=parts{2}; spec.history=parts{3};
+    spec.is_halpern=true;
+    spec=complete_halpern(spec);
     return;
 end
 if any(strcmp(id,{'HC','HA','HFA','HFB'}))
     spec.family=id; spec.history=normalize_history(legacy_history);
-    spec.canonical_id=[id,'-',spec.history];
     spec.is_halpern=true; spec.legacy_alias=true;
+    spec=complete_halpern(spec);
     return;
 end
 error('R4:UnknownMethod', ...
-    'Unknown method "%s". Use r4_method_ids() for the formal twelve-method list.',id);
+    'Unknown method "%s". Use r4_method_ids() for the 28 declared configuration IDs.',id);
+end
+
+function spec=complete_halpern(spec)
+spec.gamma_rule='previous_correction_budget_v1';
+if strcmp(spec.modification,'N')
+    spec.canonical_id=[spec.family,'-',spec.history];
+else
+    spec.canonical_id=[spec.family,'-',spec.modification,'-',spec.history];
+end
+spec.trajectory_id=spec.canonical_id;
+if strcmp(spec.family,'HC'), spec.trajectory_id='HC'; end
 end
 
 function history=normalize_history(value)

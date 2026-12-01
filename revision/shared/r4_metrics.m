@@ -15,7 +15,7 @@ for n = 1:problem.order
     G{n} = Emode*r4_khatri_rao(U,other)+problem.xi*U{n};
 end
 g = r4_pack(G);
-pg = x-max(0,x-g);
+pg = min(x,g); % algebraically x-max(0,x-g), without subtractive cancellation
 penalty = 0.5*problem.xi*sum(x.^2);
 objective = fit+penalty;
 pg_norm = norm(pg);

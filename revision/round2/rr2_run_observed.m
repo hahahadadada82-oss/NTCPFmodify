@@ -15,7 +15,8 @@ cfg.input_sha256=rr2_file_sha256(input_file);
 cfg.observed_driver_sha256=rr2_file_sha256([mfilename('fullpath'),'.m']);
 allowed={'methods','starts','seed','max_time','max_iters','inner_iters', ...
     'inner_tolerance','check_interval','history','halpern_safeguard','trace_objective', ...
-    'gtol','ftol','xtol','stop_tolerance','gap_fraction','resume','case_id'};
+    'gtol','ftol','xtol','stop_tolerance','profile_target','kkt_target', ...
+    'gap_fraction','resume','case_id'};
 keys=fieldnames(options);
 assert(all(ismember(keys,allowed)),'Unknown observed-data option.');
 case_id=101;
@@ -23,6 +24,11 @@ for k=1:numel(keys)
     if strcmp(keys{k},'case_id'), case_id=options.case_id;
     else, cfg.(keys{k})=options.(keys{k}); end
 end
+if isfield(options,'stop_tolerance') && ~isfield(options,'kkt_target') && cfg.stop_tolerance>0
+    cfg.kkt_target=cfg.stop_tolerance;
+end
+cfg.rr2_stopping_policy='common_kkt_each_outer_iterate_with_shared_budgets';
+if cfg.stop_tolerance==0, cfg.rr2_stopping_policy='common_budgets_only_explicit'; end
 cfg=rr2_resolve_methods(cfg);
 assert(isscalar(case_id) && isfinite(case_id) && case_id>=1 && case_id==floor(case_id));
 S=load(input_file);
@@ -90,6 +96,9 @@ for j=1:cfg.starts
         result.problem_id=id; result.method=method; result.class_id=case_id;
         result.method_family=method_spec.family;
         result.method_history=method_spec.history;
+        result.method_modification=method_spec.modification;
+        result.gamma_rule=method_spec.gamma_rule;
+        result.method_trajectory_id=method_spec.trajectory_id;
         result.method_canonical_id=method_spec.canonical_id;
         result.method_spec=method_spec;
         result.dataset=1; result.start=j; result.init_seed=init_seed;

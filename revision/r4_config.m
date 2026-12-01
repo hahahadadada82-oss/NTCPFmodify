@@ -16,13 +16,16 @@ cfg.halpern_safeguard = false; % formal tau runs accept every Halpern update dir
 cfg.history = 'BF'; % legacy bare-name fallback; explicit method IDs override it
 cfg.xi = 1e-10;
 cfg.normalize_data = true;
-cfg.trace_objective = true; % observation only when unchecked; logging costs stay in runtime
+cfg.trace_objective = true; % every accepted-point KKT/objective observation is timed
 cfg.store_trace_factors = false; % accepted snapshots only for a separate median study
 cfg.gtol = 1e-8;
 cfg.ftol = 1e-14;
 cfg.xtol = 1e-10;
-cfg.stop_tolerance = 0; % legacy budget profile: disables accuracy stopping for ALL methods
-cfg.stopping_rule = 'paper_relative_changes_v1'; % rr2_config sets paper classwise tolerances
+cfg.stop_tolerance = 1e-6; % same normalized projected-gradient target for every method/class
+cfg.stopping_rule = 'projected_kkt_relative_v1';
+cfg.gamma_rule = 'previous_correction_budget_v1';
+cfg.profile_target = 'kkt';
+cfg.kkt_target = cfg.stop_tolerance;
 cfg.gap_fraction = 1e-4;
 cfg.recovery_threshold = 1e-8;
 cfg.output_dir = '';
@@ -56,7 +59,8 @@ switch lower(char(suite))
     case 'ablation'
         cfg.cases = cfg.cases(1:2);
         cfg.datasets = 5; cfg.starts = 10;
-        cfg.methods = cfg.methods(1:10); % all internal BF/AF variants, no E/R copies
+        specs = r4_method_specs(cfg.methods);
+        cfg.methods = cfg.methods(~ismember({specs.family},{'L-BFGS-B','GN'}));
     otherwise
         error('r4_config:Suite','Unknown suite: %s',suite);
 end

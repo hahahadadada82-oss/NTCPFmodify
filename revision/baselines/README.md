@@ -92,18 +92,15 @@ The earlier adapter supplied a custom function handle to `cpd_nls`. Some Tensorl
 With the project and dependencies on the MATLAB path:
 
 ```matlab
-r4_check_gradients();                 % no external toolbox needed
-r4_check_gn_product();                % explicit-Jacobian check; no external toolbox
-r4_check_external({'L-BFGS-B'});       % compiled official MEX required
-r4_check_external({'GN'});            % licensed Tensorlab required
-r4_check_external();                  % both required; no silent skipping
-r4_smoke_test(true);                  % also check the block-method integration
-r4_check_stopping(true);              % common stopping/budget modes; all twelve engines required
+r4_preflight(true);  % all core/cache/gamma/KKT/profile and both external checks
+% For an isolated external-interface issue:
+% r4_check_external({'GN'});
+% r4_check_external({'L-BFGS-B'});
 ```
 
 The GN external check also runs `r4_check_gn_product` before invoking Tensorlab. This checks the matrix-free product against an independently formed Jacobian on small problems, including zero columns and the regularization term. It is a derivative check, not a benchmark result.
 
-Run `r4_check_stopping(true)` before starting the fresh Stage 1 batch. It checks the common formula's edge cases and exercises both a positive shared tolerance and budget-only mode with all twelve actual solver configurations. It requires both installed external engines; this tiny correctness check is not a timing comparison.
+Run `r4_preflight(true)` before starting the fresh Stage 1 batch. It checks the common formula's edge cases and exercises both a positive shared tolerance and budget-only mode with all 28 actual solver configurations. It requires both installed external engines; this tiny correctness check is not a timing comparison.
 
 An individual run uses the same interface for either engine:
 
@@ -128,10 +125,10 @@ validation remains in `validation_time`. This switch performs no truth
 matching or extra KKT computations. It leaves the native solver updates and
 the full timing batch's default storage unchanged.
 
-The formal runner now resolves twelve explicit method IDs using
+The formal runner now resolves 28 explicit configuration IDs using
 `r4_method_spec`/`r4_method_specs`; these two external engines retain their
 `L-BFGS-B` and `GN` IDs. Every result includes resolved method metadata. See
-`../README.md` for the eight actual BF/AF Halpern configurations.
+`../README.md` for the 24 N/E/R and BF/AF Halpern configurations.
 The main Halpern-only `halpern_safeguard=false` flag does not disable either
 external optimizer's native acceptance strategy. Their result/details
 metadata use `lbfgsb_native` and `gn_native_trust_region`, respectively.
@@ -145,11 +142,13 @@ G(U)=x-\max(0,x-\nabla F(x)),\qquad
 \mathrm{kkt\_rel}=\|G(U)\|_2/\max(1,\|x\|_2),\quad x=\mathrm{pack}(U).
 \]
 
-All twelve methods use the same paper Eq. (51) test through `ntcpf_stopping_test`: the maximum of `abs(fit_new-fit_old)/fit_new` and every factor's `norm(U_new-U_old,'fro')/norm(U_new,'fro')` must be at most `stop_tolerance`. The test uses consecutive actual accepted points; trial line-search/trust-region values do not count as iterates. Stage 1 uses `1e-6` for Classes 1/2 and `1e-8` for Classes 3–10, with their common 5000/1000 iteration ceilings and an additional shared 60-second budget. Fit is the unregularized half-squared residual; using the full square gives the same ratio.
+All 28 configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The common default is stop_tolerance=1e-6 for every class. Class 1/2 retain 5000 outer iterations and Classes 3–10 retain 1000, with an additional shared 60-second time budget. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
 
-The adapters set native objective/step tolerances to zero and apply the shared test themselves. Legacy `gtol`, `ftol`, and `xtol` fields are retained for compatibility, not as separate accuracy-based termination rules. Native machine-level stagnation, line-search failure, and other numerical returns remain reported with their actual reason; they are not relabelled as satisfying the common test. The projected-gradient mapping above remains a diagnostic, and satisfying Eq. (51) does not certify stationarity or optimality. Performance-profile targets and final quality are evaluated separately from the stop reason.
+The adapters reuse the optimizer's gradient at the current accepted point; they do not calculate an extra full gradient just to construct KKT. Positive native objective/step tolerances are zeroed. Legacy gtol/ftol/xtol are compatibility fields, not distinct accuracy rules. Native numerical returns are retained separately unless the actual returned point meets the common KKT condition.
 
-For the selected-method median diagnostic, `rr2_run_median` sets `stop_tolerance=0` for every selected method together and retains the parent time/iteration budgets. This disables the common accuracy test for that diagnostic only. It cannot force an external solver to continue through numerical failure; histories end where the run actually ends and must not be padded or extrapolated.
+The default selected-method median study inherits the parent KKT tolerance. Only the explicit fixed_budget=true diagnostic option sets stop_tolerance=0 for all selected methods together. Histories end at actual termination and are not extended.
+
+Online trace timestamps include initialization and monitoring time. Final independent metrics are stored separately and must not overwrite an earlier timed trace or turn an over-budget/untimed validation into a within-budget target hit.
 
 `runtime` includes the initial common evaluation, optimization, callbacks, logging and accepted final-point processing. One final independent direct-residual/gradient diagnostic is measured separately as `validation_time`. Wall-clock limits are checked at callbacks; a single expensive contraction or native operation can overrun a time limit. Analysis must retain only trace entries within the selected budget and report any overrun.
 

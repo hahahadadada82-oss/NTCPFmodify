@@ -42,11 +42,10 @@ if ~any(strcmp(stepmethod,{'BASE','HC','HA','HFA','HFB'}))
     error('ini:InvalidMethod','Use BASE, HC, HA, HFA, or HFB.');
 end
 modify = upper(char(option(opt,'modify','N')));
-if ~any(strcmp(modify,{'N','NONE'}))
-    error('ini:RemovedModification', ...
-        'E/R variants were removed. Omit opt.modify or use N for the revised algorithm.');
+if strcmp(modify,'NONE'), modify='N'; end
+if ~any(strcmp(modify,{'N','E','R'}))
+    error('ini:InvalidModification','Use N, E, or R for the reference adjustment.');
 end
-modify = 'N';
 legacy_history = option(opt,'projchoose','BF');
 projchoose = normalize_history(legacy_history);
 if isfield(opt,'reference_history') && ~isempty(opt.reference_history)
@@ -72,7 +71,7 @@ settings.check_interval = option(opt,'check_interval',5);
 positive_integer(settings.check_interval,'check_interval');
 settings.trace_objective = logical_option(opt,'trace_objective',false);
 settings.diagnostic_local = logical_option(opt,'diagnostic_local',false);
-settings.min_iter = option(opt,'min_iter',1);
+settings.min_iter = option(opt,'min_iter',0);
 if ~isscalar(settings.min_iter) || ~isfinite(settings.min_iter) || ...
         settings.min_iter < 0 || settings.min_iter ~= floor(settings.min_iter)
     error('ini:InvalidMinimumIterations','min_iter must be a nonnegative integer.');

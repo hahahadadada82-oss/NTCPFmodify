@@ -16,7 +16,7 @@ assert(all(ismember(class_ids,[base.cases.id])),'Unknown class ID for suite.');
 allowed={'methods','datasets','starts','seed','max_time','max_iters', ...
     'inner_iters','inner_tolerance','check_interval','history','halpern_safeguard', ...
     'trace_objective','gtol','ftol','xtol','stop_tolerance', ...
-    'gap_fraction','recovery_threshold','resume'};
+    'profile_target','kkt_target','gap_fraction','recovery_threshold','resume'};
 keys=fieldnames(overrides);
 assert(all(ismember(keys,allowed)), ...
     'An override is unsupported. xi and normalization are controlled by the named profile.');
@@ -24,6 +24,11 @@ outdirs=cell(1,numel(class_ids)); configs=outdirs;
 for k=1:numel(class_ids)
     cfg=rr2_config(profile,suite,class_ids(k));
     for j=1:numel(keys), cfg.(keys{j})=overrides.(keys{j}); end
+    if isfield(overrides,'stop_tolerance') && ~isfield(overrides,'kkt_target') && cfg.stop_tolerance>0
+        cfg.kkt_target=cfg.stop_tolerance;
+    end
+    cfg.rr2_stopping_policy='common_kkt_each_outer_iterate_with_shared_budgets';
+    if cfg.stop_tolerance==0, cfg.rr2_stopping_policy='common_budgets_only_explicit'; end
     cfg=rr2_resolve_methods(cfg);
     cfg.output_dir=fullfile(output_root,[strrep(profile,'-','_'),'_',suite], ...
         sprintf('class_%02d',class_ids(k)));

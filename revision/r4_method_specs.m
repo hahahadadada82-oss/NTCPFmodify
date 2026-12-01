@@ -1,7 +1,8 @@
 function specs = r4_method_specs(methods,legacy_history)
-%R4_METHOD_SPECS Resolve a list and reject duplicate effective configurations.
-% HC-BF/HC-AF remain separately declared even though the prescribed HC sequence
-% does not depend on history. Bare HFB plus HFB-BF is a duplicate.
+%R4_METHOD_SPECS Resolve a list and reject repeated declared configurations.
+% Six HC settings remain separately declared controls even though their
+% trajectories coincide. Bare HFB, HFB-BF, and HFB-N-BF resolve to the same
+% declared configuration and may not appear together.
 if nargin<2, legacy_history='BF'; end
 if ischar(methods) || isstring(methods), methods=cellstr(methods); end
 if ~iscell(methods) || isempty(methods)
@@ -10,6 +11,7 @@ end
 specs=repmat(r4_method_spec(methods{1},legacy_history),1,numel(methods));
 for k=1:numel(methods), specs(k)=r4_method_spec(methods{k},legacy_history); end
 if numel(unique({specs.canonical_id}))~=numel(specs)
-    error('R4:DuplicateMethod','The list contains duplicate effective family/history configurations.');
+    error('R4:DuplicateMethod', ...
+        'The list repeats a family/modification/history configuration through duplicate IDs or aliases.');
 end
 end

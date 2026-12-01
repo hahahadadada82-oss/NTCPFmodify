@@ -2,14 +2,18 @@ function summary = r4_analyze(outdir,plot_class_medians)
 % Export raw quality, common-target timing, and performance profiles.
 % Stage one does not run or plot the later selected-method median experiment.
 % The legacy class-wide median display is available only by explicit opt-in.
-% Last available iterate is held after native termination (explicitly stated
-% in figure captions); this is not an assertion that the solver kept running.
+% Primary target is the common online KKT tolerance. A separately named
+% objective-gap profile preserves the original progress comparison.
 if nargin<2, plot_class_medians=false; end
 assert(isscalar(plot_class_medians) && (islogical(plot_class_medians) || ...
     (isnumeric(plot_class_medians) && isreal(plot_class_medians) && any(plot_class_medians==[0,1]))), ...
     'plot_class_medians must be scalar true or false.');
 r4_setup();
 manifest=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=manifest.cfg;
+assert(isfield(cfg,'profile_target') && any(strcmp(cfg.profile_target,{'kkt','objective_gap'})), ...
+    'r4_analyze:Protocol','Use a declared KKT/N/E/R experiment configuration.');
+assert(isfield(cfg,'kkt_target') && isscalar(cfg.kkt_target) && ...
+    isfinite(cfg.kkt_target) && cfg.kkt_target>0,'A positive common kkt_target is required.');
 legacy_history='BF'; if isfield(cfg,'history'), legacy_history=cfg.history; end
 method_specs=r4_method_specs(cfg.methods,legacy_history);
 files=dir(fullfile(outdir,'runs','*.mat'));
@@ -20,6 +24,9 @@ for k=1:numel(files)
     loaded=load(fullfile(files(k).folder,files(k).name),'result');
     r=loaded.result; runs{k}=r;
     resolved=r4_method_spec(r.method,legacy_history);
+    assert(isfield(r,'method_modification') && strcmp(r.method_modification,resolved.modification) && ...
+        isfield(r,'gamma_rule') && strcmp(r.gamma_rule,resolved.gamma_rule), ...
+        'Saved N/E/R identity or gamma rule disagrees with the configured method: %s.',files(k).name);
     if isfield(r,'method_family') && isfield(r,'method_history')
         assert(strcmp(r.method_family,resolved.family) && strcmp(r.method_history,resolved.history), ...
             'Saved method metadata disagrees with the method ID: %s.',files(k).name);
@@ -44,12 +51,13 @@ for k=1:numel(files)
     row.problem=r.problem_id; row.class_id=r.class_id;
     row.dataset=r.dataset; row.start=r.start; row.method=r.method;
     row.method_family=resolved.family; row.method_history=resolved.history;
+    row.method_modification=resolved.modification; row.gamma_rule=resolved.gamma_rule;
     row.halpern_safeguard=NaN; row.acceptance_mode='legacy_unspecified';
     if isfield(r,'halpern_safeguard'), row.halpern_safeguard=double(r.halpern_safeguard); end
     if isfield(r,'acceptance_mode'), row.acceptance_mode=r.acceptance_mode; end
     row.runtime=r.runtime; row.objective=r.metrics.objective;
     row.budget_overrun=max(0,r.runtime-cfg.max_time);
-    available=find(r.trace.t<=cfg.max_time & isfinite(r.trace.F));
+    available=find(accepted_within_budget(r.trace,cfg.max_time) & isfinite(r.trace.F(:)));
     if isempty(available), row.objective_within_budget=NaN;
     else, row.objective_within_budget=min(r.trace.F(available)); end
     row.relative_reconstruction_error=r.metrics.relerr;
@@ -63,6 +71,12 @@ for k=1:numel(files)
     row.rollbacks=detail(r,'num_rollbacks',NaN);
     row.coefficient_fallbacks=detail(r,'coefficient_fallbacks',NaN);
     row.coefficient_calls=detail(r,'coefficient_calls',NaN);
+    row.gamma_nonzero_calls=detail(r,'gamma_nonzero_calls',NaN);
+    row.gamma_max=detail(r,'gamma_max',NaN);
+    row.gamma_mean=detail(r,'gamma_mean',NaN);
+    row.adjustment_norm_max=detail(r,'adjustment_norm_max',NaN);
+    row.kkt_mttkrp=detail(r,'kkt_mttkrp',NaN);
+    row.reused_mttkrp=detail(r,'reused_mttkrp',NaN);
     row.reference_seconds=detail(r,'reference_time',NaN);
     row.safeguard_seconds=detail(r,'safeguard_time',NaN);
     row.direct_reconstructions=detail(r,'direct_reconstructions',NaN);
@@ -74,7 +88,7 @@ for k=1:numel(files)
     row.stopping_value=NaN; row.stopping_satisfied=false;
     if isfield(r,'stopping')
         row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
-        row.stopping_value=r.stopping.max_change; row.stopping_satisfied=r.stopping.satisfied;
+        row.stopping_value=r.stopping.relative_residual; row.stopping_satisfied=r.stopping.satisfied;
     end
     rows(k)=row; %#ok<AGROW>
 end
@@ -114,14 +128,14 @@ assert(~isempty(ids),'No complete paired groups yet; raw quality table was saved
 keep=cellfun(@(r) any(strcmp(ids,r.problem_id)),runs);
 runs=runs(keep);
 paired_summary=summary(keep,:);
-costs=Inf(numel(ids),numel(methods));
+gap_costs=Inf(numel(ids),numel(methods));
 targets=NaN(numel(ids),1); best=NaN(numel(ids),1);
 initial_gap=NaN(numel(ids),1); no_observed_progress=false(numel(ids),1);
 for p=1:numel(ids)
     group=find(cellfun(@(r) strcmp(r.problem_id,ids{p}),runs));
     values=[]; f0=[];
     for k=reshape(group,1,[])
-        valid=runs{k}.trace.t<=cfg.max_time;
+        valid=accepted_within_budget(runs{k}.trace,cfg.max_time);
         values=[values,reshape(runs{k}.trace.F(valid),1,[])]; %#ok<AGROW>
         f0(end+1)=runs{k}.trace.F(1); %#ok<AGROW>
     end
@@ -141,32 +155,32 @@ for p=1:numel(ids)
     for k=reshape(group,1,[])
         s=find(strcmp(methods,runs{k}.method),1);
         if isempty(s), continue; end
-        t=runs{k}.trace.t; F=runs{k}.trace.F;
-        hit=find(isfinite(F) & F<=targets(p) & t<=cfg.max_time,1);
-        if ~isempty(hit), costs(p,s)=t(hit); end
+        t=runs{k}.trace.t(:); F=runs{k}.trace.F(:);
+        valid=accepted_within_budget(runs{k}.trace,cfg.max_time);
+        hit=find(valid & isfinite(F) & F<=targets(p),1);
+        if ~isempty(hit), gap_costs(p,s)=t(hit); end
     end
 end
-[tau,rho,ratios]=r4_performance_profile(costs);
-save(fullfile(outdir,'performance_profile.mat'),'ids','methods','costs', ...
-    'targets','best','initial_gap','no_observed_progress','tau','rho','ratios','method_specs');
-costtable=array2table(costs,'VariableNames',matlab.lang.makeValidName(methods));
-costtable.problem=ids;
-costtable.target=targets;
-costtable.initial_gap=initial_gap;
-costtable.no_observed_progress=no_observed_progress;
-writetable(costtable,fullfile(outdir,'time_to_common_target.csv'));
-fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,20,13]);
-ax=axes(fig); hold(ax,'on');
-for s=1:numel(methods)
-    style=r4_method_style(methods{s},legacy_history);
-    stairs(ax,tau,rho(:,s),'LineWidth',1.6,'Color',style.color,'LineStyle',style.line_style);
+gap_profile=struct('ids',{ids},'methods',{methods},'costs',gap_costs, ...
+    'targets',targets,'best',best,'initial_gap',initial_gap, ...
+    'no_observed_progress',no_observed_progress,'method_specs',method_specs, ...
+    'profile_target','objective_gap','target_tolerance',cfg.gap_fraction, ...
+    'stopping_rule',cfg.stopping_rule,'stop_tolerance',cfg.stop_tolerance, ...
+    'gamma_rule',cfg.gamma_rule,'halpern_safeguard',cfg.halpern_safeguard);
+kkt_profile=gap_profile;
+kkt_profile.profile_target='kkt'; kkt_profile.target_tolerance=cfg.kkt_target;
+kkt_profile.costs=Inf(numel(ids),numel(methods));
+kkt_profile.targets=cfg.kkt_target*ones(numel(ids),1);
+kkt_profile.best=NaN(numel(ids),1); kkt_profile.initial_gap=NaN(numel(ids),1);
+kkt_profile.no_observed_progress=false(numel(ids),1);
+for k=1:numel(runs)
+    r=runs{k}; p=find(strcmp(ids,r.problem_id),1); s=find(strcmp(methods,r.method),1);
+    kkt_profile.costs(p,s)=r4_time_to_kkt(r,cfg.kkt_target,cfg.max_time);
 end
-set(ax,'XScale','log','FontSize',10); grid(ax,'on'); ylim(ax,[0,1.02]);
-xlabel(ax,'Time ratio \tau'); ylabel(ax,'Fraction reaching the common target');
-legend(ax,methods,'Location','southoutside','NumColumns',min(4,numel(methods)), ...
-    'FontSize',9,'Interpreter','none');
-title(ax,sprintf('Target %.0e; %d complete paired problems',cfg.gap_fraction,numel(ids)));
-print(fig,fullfile(outdir,'performance_profile.pdf'),'-dpdf','-bestfit'); close(fig);
+write_profile(gap_profile,outdir,'objective_gap_profile','time_to_objective_gap_target.csv',legacy_history);
+write_profile(kkt_profile,outdir,'kkt_profile','time_to_kkt_target.csv',legacy_history);
+if strcmp(cfg.profile_target,'kkt'), primary=kkt_profile; else, primary=gap_profile; end
+write_profile(primary,outdir,'performance_profile','time_to_common_target.csv',legacy_history);
 % Report spread as well as a median: aggregate final quality by class/method.
 aggregates=struct([]); a=0;
 summary=paired_summary;
@@ -203,11 +217,12 @@ fprintf('Wrote quality tables and profiles to %s\n',outdir);
 end
 
 function median_plot(runs,methods,class_id,cfg,outdir)
-gridt=linspace(0,cfg.max_time,301);
 fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,20,13]);
 ax=axes(fig); hold(ax,'on');
 legacy_history='BF'; if isfield(cfg,'history'), legacy_history=cfg.history; end
 allclass=find(cellfun(@(r) r.class_id==class_id,runs));
+histories=cellfun(@(r)r.trace,runs,'UniformOutput',false);
+gridt=rr2_time_grid(histories,allclass,cfg.max_time);
 for s=1:numel(methods)
     selected=allclass(cellfun(@(r) strcmp(r.method,methods{s}),runs(allclass)));
     curves=NaN(numel(selected),numel(gridt));
@@ -216,30 +231,29 @@ for s=1:numel(methods)
         peer=allclass(cellfun(@(q) strcmp(q.problem_id,r.problem_id),runs(allclass)));
         b=Inf;
         for k=reshape(peer,1,[])
-            eligible=runs{k}.trace.t<=cfg.max_time & isfinite(runs{k}.trace.F);
+            eligible=accepted_within_budget(runs{k}.trace,cfg.max_time) & isfinite(runs{k}.trace.F(:));
             if any(eligible), b=min(b,min(runs{k}.trace.F(eligible))); end
         end
         denom=max(r.trace.F(1)-b,1e-14);
-        if r.trace.F(1)-b<=100*eps*max([1,abs(r.trace.F(1)),abs(b)])
-            curves(j,:)=1; % explicit no-observed-progress convention
-            continue;
-        end
-        eligible=r.trace.t<=cfg.max_time & isfinite(r.trace.F);
+        if ~isfinite(b), continue; end
+        eligible=accepted_within_budget(r.trace,cfg.max_time) & isfinite(r.trace.F(:));
         tv=r.trace.t(eligible); fv=r.trace.F(eligible);
         [t,ia]=unique(tv,'last');
         v=max(0,(fv(ia)-b)/denom);
-        v=cummin(v); % explicitly plot best observed accepted checkpoint
+        if r.trace.F(1)-b<=100*eps*max([1,abs(r.trace.F(1)),abs(b)])
+            v=ones(size(v)); % no-observed-progress convention on recorded support only
+        end
+        v=cummin(v); % explicitly plot best observed accepted point
         if numel(t)==1
-            curves(j,:)=v(1);
-        else
+            curves(j,gridt==t(1))=v(1);
+        elseif numel(t)>1
             curves(j,:)=interp1(t,v,gridt,'previous',NaN);
-            curves(j,gridt<t(1))=v(1);
-            curves(j,gridt>t(end))=v(end);
         end
     end
     if isempty(selected), continue; end
-    med=median(curves,1); q1=zeros(size(med)); q3=q1;
+    med=NaN(1,numel(gridt)); q1=med; q3=med;
     for j=1:numel(med)
+        med(j)=percentile(curves(:,j),0.5);
         q1(j)=percentile(curves(:,j),0.25); q3(j)=percentile(curves(:,j),0.75);
     end
     floorvalue=1e-14;
@@ -259,6 +273,13 @@ print(fig,fullfile(outdir,sprintf('class_%02d_median_gap.pdf',class_id)),'-dpdf'
 close(fig);
 end
 
+function valid=accepted_within_budget(trace,time_budget)
+t=trace.t(:); accepted=true(size(t));
+if isfield(trace,'is_accepted'), accepted=trace.is_accepted(:)==1; end
+assert(numel(accepted)==numel(t),'Accepted-point flags and times differ.');
+valid=accepted & isfinite(t) & t>=0 & t<=time_budget;
+end
+
 function value=detail(r,name,fallback)
 value=fallback;
 if isfield(r,'details') && isfield(r.details,name), value=r.details.(name); end
@@ -274,4 +295,42 @@ v=sort(v(isfinite(v)));
 if isempty(v), q=NaN; return; end
 x=1+(numel(v)-1)*p; lo=floor(x); hi=ceil(x);
 q=v(lo)+(x-lo)*(v(hi)-v(lo));
+end
+
+function write_profile(profile,outdir,basename,csvname,legacy_history)
+[profile.tau,profile.rho,profile.ratios]=r4_performance_profile(profile.costs);
+profile.success_definition='First online accepted-point target hit within the common wall-clock budget; no hit is Inf.';
+save(fullfile(outdir,[basename,'.mat']),'-struct','profile');
+tab=array2table(profile.costs,'VariableNames',matlab.lang.makeValidName(profile.methods));
+tab.problem=profile.ids; tab.target=profile.targets;
+tab.initial_gap=profile.initial_gap; tab.no_observed_progress=profile.no_observed_progress;
+writetable(tab,fullfile(outdir,csvname));
+height=14+0.35*max(0,numel(profile.methods)-12);
+fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,22,height]);
+ax=axes(fig); hold(ax,'on');
+for s=1:numel(profile.methods)
+    style=r4_method_style(profile.methods{s},legacy_history);
+    plot(ax,NaN,NaN,'Color',style.color,'LineStyle',style.line_style, ...
+        'Marker',style.marker,'LineWidth',1.6,'DisplayName',profile.methods{s});
+    stairs(ax,profile.tau,profile.rho(:,s),'LineWidth',1.6, ...
+        'Color',style.color,'LineStyle',style.line_style,'HandleVisibility','off');
+    markers=unique(round(linspace(1,numel(profile.tau),min(10,numel(profile.tau)))));
+    plot(ax,profile.tau(markers),profile.rho(markers,s),'LineStyle','none', ...
+        'Marker',style.marker,'Color',style.color,'MarkerSize',4,'HandleVisibility','off');
+end
+set(ax,'XScale','log','FontSize',10); grid(ax,'on'); ylim(ax,[0,1.02]);
+xlabel(ax,'Time ratio \tau');
+if strcmp(profile.profile_target,'kkt')
+    ylabel(ax,'Fraction reaching the common KKT tolerance');
+    title(ax,sprintf('KKT <= %.0e; %d complete paired problems', ...
+        profile.target_tolerance,numel(profile.ids)));
+else
+    ylabel(ax,'Fraction reaching the best-observed objective-gap target');
+    title(ax,sprintf('Objective gap fraction %.0e; %d complete paired problems', ...
+        profile.target_tolerance,numel(profile.ids)));
+end
+legend(ax,'show','Location','southoutside','NumColumns',min(4,numel(profile.methods)), ...
+    'FontSize',9,'Interpreter','none');
+exportgraphics(fig,fullfile(outdir,[basename,'.pdf']),'ContentType','vector');
+close(fig);
 end

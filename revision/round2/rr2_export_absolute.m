@@ -14,6 +14,7 @@ for d=1:numel(outdirs)
         count=count+1;
         row.problem=r.problem_id; row.method=r.method; row.class_id=r.class_id;
         row.method_family=method_spec.family; row.method_history=method_spec.history;
+        row.method_modification=method_spec.modification; row.gamma_rule=method_spec.gamma_rule;
         row.method_canonical_id=method_spec.canonical_id; row.method_metadata_source=method_source;
         row.halpern_safeguard=acceptance.halpern_safeguard;
         row.acceptance_mode=acceptance.acceptance_mode;
@@ -37,7 +38,9 @@ for d=1:numel(outdirs)
         row.stopping_value=NaN; row.stopping_satisfied=false;
         if isfield(r,'stopping')
             row.stopping_rule=r.stopping.rule; row.stop_tolerance=r.stopping.tolerance;
-            row.stopping_value=r.stopping.max_change; row.stopping_satisfied=r.stopping.satisfied;
+            if isfield(r.stopping,'relative_residual'), row.stopping_value=r.stopping.relative_residual;
+            elseif isfield(r.stopping,'max_change'), row.stopping_value=r.stopping.max_change; end
+            row.stopping_satisfied=r.stopping.satisfied;
         end
         rows(count)=row; %#ok<AGROW>
     end

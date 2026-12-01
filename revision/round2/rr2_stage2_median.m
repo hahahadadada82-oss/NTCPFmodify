@@ -1,21 +1,20 @@
 % STAGE 2 ONLY: run AFTER you review the stage-one tau plot.
 % Fill selected_methods yourself. An empty list never starts an experiment.
-% Valid IDs: AHALS, HER, HC-BF, HC-AF, HA-BF, HA-AF, HFA-BF, HFA-AF,
-%            HFB-BF, HFB-AF, L-BFGS-B, GN.
+% Valid IDs: r4_method_ids(); e.g. HFA-BF (N), HFA-E-BF, HFB-R-AF,
+% AHALS, HER, L-BFGS-B, GN. HC's six labels use the same update.
 % You may choose any nonempty distinct subset; three is not enforced.
 % Solver acceptance settings are inherited from stage one, including its
 % disabled Halpern safeguard. This script does not silently enable checks.
-% The median driver disables Eq. (51) for ALL selected methods together,
-% retaining the parent common time budget (default 60 s) and class-specific
-% iteration ceilings.
+% The median driver retains the SAME per-outer-iterate KKT stopping rule and
+% tolerance as stage one. Fixed-budget mode is a separate explicit option.
 % Native numerical termination is recorded; missing histories are not padded.
 helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
 % If stage one used a custom outroot, point this to that main_index.mat.
 main_index_file=fullfile(repo,'revision','results', ...
-    'reviewer4_common_stop_rerun','main_index.mat');
+    'reviewer4_kkt_ner_rerun','main_index.mat');
 selected_methods={};
-selection_reason='Author selection after reviewing the full twelve-method tau plot.';
+selection_reason='Author selection after reviewing the full 28-configuration KKT tau plot.';
 selection_name='manual_selection_01'; % change this when choosing another subset
 
 assert(~isempty(selected_methods), ...
