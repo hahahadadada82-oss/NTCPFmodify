@@ -6,7 +6,7 @@ addpath(repo); addpath(fullfile(repo,'revision')); r4_setup();
 instance_dir=fullfile(repo,'ncpd_algos','result_instances','highdim_c0.1_R5_noise');
 selected_methods={}; % Fill YOUR selected IDs; no method is chosen automatically.
 % Example syntax only: {'HFA-N-BF','HFB-R-AF','HER','L-BFGS-B','GN'}
-selection_name='manual_selection_01'; % Use another name if methods/options change.
+selection_name='manual_selection_originalAHALS_01'; % New directory for the restored kernel.
 outdir=fullfile(repo,'revision','results','legacy_instance_median', ...
     'highdim_c0.1_R5_noise',selection_name);
 
@@ -16,7 +16,7 @@ opts.project_initials=true;  % Same max(U0,0) for ALL methods; raw/used starts s
 opts.max_iters=1000;
 opts.max_time=60;            % Common time ceiling as well as the iteration cap.
 opts.inner_iters=500;
-opts.inner_tolerance=0.1;
+opts.inner_tolerance=0.1;     % Original fixed squared-update threshold; do not reinterpret.
 opts.stop_tolerance=1e-6;    % Same online KKT test at every actual outer iterate.
 opts.xi=1e-30;              % Regularization coefficient, NOT observation noise.
 opts.halpern_safeguard=false; % check=0: accept every Halpern accelerated step.

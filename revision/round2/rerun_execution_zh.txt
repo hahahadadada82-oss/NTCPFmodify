@@ -4,7 +4,7 @@ Reviewer 4：当前执行入口（2026-12-01，统一 KKT + 新 N/E/R）
 revision/round2/README_zh.md
 
 此前“12 配置 + 式(51)停机 + median自动关闭精度停机”的流程已被本次作者要求替代。不要从旧聊天代码片段、旧 manifest 或旧论文曲线恢复到新结果目录。
-正在运行的旧进程不会自动改名；已有批次可以使用对应旧代码和旧目录继续。更新后的显式 N 批次使用 reviewer4_kkt_ner_23_10x10_explicitN 新目录，旧结果保持原样。不要修改已有 manifest/source_signature 强行续写，本轮不提供结果迁移。
+当前恢复原始BCD_blkUpdt的更新、停止和safety逻辑。新批次使用 reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS 目录，stage2匹配；前轮改核结果留在旧目录，不能与本批混写或池化。不要修改已有 manifest/source_signature 强行续写。
 
 一、准备
 把 MATLAB 当前目录设为仓库根目录，先打开根目录 requirements.m；如果自动检测不到包，在文件顶部填写实际 lbfgsb_root/tensorlab_root。
@@ -18,10 +18,10 @@ revision/round2/README_zh.md
 
 完整 23 配置：四个基线 + HC一个代表(HC-N-BF) + HA/HFA/HFB三种动态系数 × N/E/R × BF/AF。所有当前名称均显式写出 N/E/R，如 HFA-N-BF、HFA-E-BF、HFA-R-BF；旧的省略 N 写法只作兼容输入和历史记录别名。HC的其余五个等价标签不再重复运行。
 
-全部方法和类别以 eta=norm(x-max(0,x-gradF))/max(1,norm(x)) <= 1e-6 停机，每个实际完整外层点检查。初始点、KKT计算和日志都计时。所有Halpern在主实验check=0，周期参数不控制停机。正则化xi=1e-30、原始数据尺度、AHALS内层(.1,500)不变。所有类别统一外层迭代上限1000；共同时间上限沿用上一版60秒，并非作者本次新指定的参数。正精度停止和预算/数值异常分别记录。
+全部方法和类别以 eta=norm(x-max(0,x-gradF))/max(1,norm(x)) <= 1e-6 停机，每个实际完整外层点检查。初始点、KKT计算和日志都计时。所有Halpern在主实验check=0，周期参数不控制停机。xi=1e-30、原始数据尺度保留。inner_tolerance=.1记录原内核固定平方更新量比例，不是范数比.1；其他值报错，inner_iters=500仍为迭代上限。共同F_xi/KKT定义不变；原内核xi只在分母，本次不声称原更新精确最小化正则化列子问题。所有类别统一外层迭代上限1000；共同时间上限沿用上一版60秒，并非作者本次新指定的参数。正精度停止和预算/数值异常分别记录。
 
 每类10个Instance×每Instance10个不同初值×23配置=2300次方法运行，十类共23000次。对同(class,dataset,start)，所有方法共享相同Y和完全相同的U0；随机运行顺序不改变配对。满足KKT可提前终止。新输出：
-  revision/results/reviewer4_kkt_ner_23_10x10_explicitN/
+  revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS/
   total_tau_23_configurations/pooled_performance_profile.pdf
 
 主tau表示首次达到共同KKT容差的时间比，失败=Inf；所有方法均失败的问题保留分母，未完成任务另记。N/E/R分面保留完整23配置的时间分母，不重新排名缩小的子集。objective_gap_tau_23_configurations下另外保存原始best-observed目标gap副图，不能称全局最优性证书。
@@ -45,6 +45,6 @@ N/E/R调整系数参考W、W+gamma*s、W-gamma*s；真正Halpern基点仍为W。
 规则previous_correction_budget_v1。旧的投影不可行度gamma结果不能重命名成新结果。
 
 五、追加实验与论文
-严格内层、无噪声精度、更高共线性、周期保护和真实数据的独立调用见README_zh.md及matlab_workflow_zh.txt。保护q只控制是否接受加速，每步KKT照常检查。KKT小只支持一阶精度，仍要报告原始重构误差、恢复误差与成功率，不能宣称最优解已获证。
+保留原AHALS内层，不再提供inner_tolerance=1e-4的实验调用。更严格外层KKT、无噪声精度、更高共线性、周期保护和真实数据的独立调用见README_zh.md及matlab_workflow_zh.txt。保护q只控制是否接受加速，每步KKT照常检查。KKT小只支持一阶精度，仍要报告原始重构误差、恢复误差与成功率，不能宣称最优解已获证。
 
 这批程序和数学检查不等于已执行MATLAB/MEX/Tensorlab正式实验。请在实际实验机运行检查，固定版本与参数后重跑，保留manifest、原始结果和所有失败状态。

@@ -1,7 +1,8 @@
 Reviewer 4：图表对应与补充实验（2026-12-01）
 
-本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。旧式(51)停机、旧恒零gamma和默认固定预算median已经替代。旧停机或旧 gamma 协议的结果需重跑，不能改名旧曲线。本次显式补写 N 只统一配置名称，不改变算法更新或精度参数。
-正在运行的旧进程不自动改名；已有批次按旧代码继续。更新后的新批次使用 reviewer4_kkt_ner_23_10x10_explicitN 目录，旧结果保留；不修改已有 manifest/source_signature 强行续写，本轮不提供结果迁移。
+本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。当前恢复原始 BCD_blkUpdt 的更新、停止和 safety 逻辑。inner_tolerance=.1 表示原代码固定平方更新量比例，不是范数比.1；其他值会报错，不能通过该字段改内核。inner_iters=500仍是原内核迭代上限。
+恢复原AHALS后的新批次使用 reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS 目录，stage2读取同一目录。前轮改核结果保留，不能与本版本混写或池化；不修改已有 manifest/source_signature 强行续写。
+共同 F_xi/KKT 定义不变。原内核xi只进入分母，本次不声称其精确求解正则化列子问题；前轮针对改核版本的ridge更新分析不能直接作为当前证明。
 
 常规入口（MATLAB 当前目录为仓库根目录）：
   run('requirements.m');
@@ -16,14 +17,14 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 原TableIII机制效果：check=0主记录没有参考窗口/回退事件，不能把“没执行检查”当零失败。若做周期保护组，另设halpern_safeguard=true，每步KKT仍检查；r4_paired_ablation为独立等sweep下降诊断，不能混作主计时。
 
-原TableIV内迭代：只对具有AHALS内迭代的所选方法做配对。宽松(.1,500)取新主记录，严格(1e-4,1000)单独运行Class1–4、dataset1、10初值；L-BFGS-B/GN不属于这个内迭代消融。
+原TableIV内迭代：当前保留原AHALS内核，先前严格(1e-4,1000)的容差消融停用。不能填写未执行的新表结果；正式内层始终保留固定平方更新量比例.1和500次上限。更严格一阶精度使用独立外层KKT实验。
 
 原Fig.10–12：真实数据准备和调用见第四节；仍需要作者提供原数据/预处理。f(k)-f_min及e(k)-e_min只说明相对观察进展，必须配合不平移的残差、KKT和恢复指标。
 
 二、补充实验共同初始化
 
 完成stage1且人工确定selected_methods后：
-  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN','main_index.mat'));
+  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS','main_index.mat'));
   main_dirs=index.main_dirs; mainopts=index.mainopts; outroot=index.outroot;
   optional_root=fullfile(outroot,'optional_selected');
   if ~isfolder(optional_root), mkdir(optional_root); end
@@ -32,7 +33,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 不自动筛选另一组方法；使用作者已选择的同一集合。单独补充组不能与主组混合池化。
 
-三、受控共线性、内层和精度
+三、受控共线性、原始内层和外层精度
 
 3.1 只改变共线性（Class1基准c=.8已经在新主数据中）
   values=[0.95,0.99]; controlled_dirs=cell(size(values));
@@ -54,16 +55,8 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 保持50^3、rank5、无观测噪声、xi、数据尺度和统一KKT规则。c=.8用Class1前5张量作参照。不同c保留相同生成随机种子但幅度缩放后的U0不一定逐项相同；每个问题内部的方法共享完全相同U0。统计实际余弦mean/min/max，c是生成目标平均值，不保证每对列严格相等。不同c复用problem_id，因此不能把这些组与Class1混成同一pool。
 
-3.2 严格内层（只改内层）
-  if ~isempty(selected_inner)
-      strict=mainopts; strict.methods=selected_inner;
-      strict.datasets=1; strict.starts=mainopts.starts;
-      strict.inner_tolerance=1e-4; strict.inner_iters=1000;
-      strict_dirs=rr2_run_synthetic('legacy-paper','paper', ...
-          fullfile(optional_root,'inner_strict'),1:4,strict);
-  end
-
-若b个适用方法，默认10初值共40b次；与新主数据中同(class,dataset,start,method)配对比较。统一外层KKT阈值不变。若没有适用方法，本项不运行。
+3.2 保留原AHALS内层
+不再运行或提供修改inner_tolerance的调用。该字段必须为0.1，仅对应原内核固定平方更新量比例；原停止和safety逻辑保持，正式inner_iters=500。下面的严格精度组只改外层KKT和共同预算。
 
 3.3 无噪声更严格KKT
   accuracy=mainopts; accuracy.methods=selected_methods;

@@ -1,12 +1,17 @@
 > **2026-12-01 当前协议更新：下文保留为前轮修稿讨论档案，不是当前代码说明。**
+> 当前已恢复原始 `BCD_blkUpdt`（原来源提交 `ed568f2`），不改其更新、停止或 safety 逻辑。
+> `inner_tolerance=0.1` 仅记录原内核固定的平方更新量比较参数，不是范数比0.1；其他值报错，`inner_iters=500`仍为正式内迭代上限。
+> 原内核 `xi` 只进入分母；共同 `F_xi`/KKT 定义保持，本次不声称原更新精确最小化正则化列子问题。
+> 下文 exact-ridge / positive-xi reference 的推导及相关验证属于前轮改核方案，不能自动用作恢复原AHALS后的证明或数值验证。
+> 当前 `r4_check_original_ahals` 用于检查原文件指纹和手算样例，需要在实际 MATLAB 环境运行；本说明不改写作者原收敛证明。
 > 作者已指定全部方法逐实际外层点采用统一 KKT 残差停机（默认 1e-6），周期参数仅控制加速接受。
 > N/E/R 已按 gamma=||Xprev-Wprev||/(||Xprev-Wprev||+||W-Xprev||) 恢复，零分母取零，版本 previous_correction_budget_v1。
 > 正式比较为 23 个执行配置：四基线 + HC-N-BF 单一 HC 代表 + HA/HFA/HFB × N/E/R × BF/AF。HC 等价标签不重复运行。
 > 当前方法名称全部显式写出 N/E/R（如 HFA-N-AF），N 不再省略；旧省略写法仅作兼容别名。
 > 主 tau 每类10个实例×每实例10个共同初值，所有类别 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、KKT=1e-6；十类共23000次求解，同一配对问题各方法共用相同Y/U0。60秒上限沿用前轮设置。
 > 主 tau 是共同 KKT 首次达标时间，objective-gap 副图单独保存。
-> median 默认继承相同 KKT 规则和每实例10个初值；固定预算仅显式 fixed_budget=true 开启。新结果目录 reviewer4_kkt_ner_23_10x10_explicitN。
-> 已在运行的旧进程不自动改名，可按旧代码继续；新批次用上述新目录，旧结果保留。不修改已有 manifest/source_signature 强行续写，本轮不提供迁移。
+> median 默认继承相同 KKT 规则和每实例10个初值；固定预算仅显式 fixed_budget=true 开启。新结果目录 reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS，stage2匹配。
+> 前轮修改内核的结果保留在旧目录，不能与当前恢复原内核的批次混写或合并。不修改已有 manifest/source_signature 强行续写。
 > 因此下文“删除 E/R”“恢复式(51)作主停机”“median自动禁用精度停机”等建议已被替代，不得直接复制进论文。
 > 环境入口为仓库根目录的 `requirements.m`；先 `run('requirements.m')`，再运行 `revision/round2/rr2_stage1_tau.m`。
 > 完整当前执行方案见 [round2/README_zh.md](../round2/README_zh.md)。本更新没有改写作者选定的收敛证明。

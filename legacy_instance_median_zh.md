@@ -71,7 +71,7 @@ instance_dir = fullfile(repo,'ncpd_algos','result_instances', ...
     'highdim_c0.1_R5_noise');
 selected_methods = {}; % 必须填写，例如 {'HFA-N-BF','HFB-R-AF','HER'}
 outdir = fullfile(repo,'revision','results','legacy_instance_median', ...
-    'highdim_c0.1_R5_noise','manual_selection_01');
+    'highdim_c0.1_R5_noise','manual_selection_originalAHALS_01');
 
 opts = struct();
 opts.start_indices = [];       % 全部旧初值；1:10 表示前 10 个
@@ -79,7 +79,7 @@ opts.project_initials = true;  % 负初值统一取 max(U0,0)，并保存改动�
 opts.max_iters = 1000;
 opts.max_time = 60;            % 每个方法、每个初始点的共同时间上限，单位秒
 opts.inner_iters = 500;
-opts.inner_tolerance = 0.1;
+opts.inner_tolerance = 0.1;    % 原AHALS固定的平方更新量比例，不是范数比
 opts.stop_tolerance = 1e-6;    % 每个实际外层点统一检查 KKT
 opts.xi = 1e-30;               % 正则化系数；与实例中的观测噪声分开
 opts.halpern_safeguard = false; % check=0，接受每步 Halpern 加速
@@ -99,6 +99,15 @@ disp(plots.directory);
 
 对于每个选中的初始点，所有方法使用同一个 `Y` 和同一组可行初始因子。
 随机方法运行顺序不改变这种配对关系。
+
+当前内层使用恢复后的原始 `BCD_blkUpdt`，其更新、停止和 safety 逻辑保持原样。
+`inner_tolerance=0.1` 只是记录原内核固定的平方更新量比较参数；外层验证该值，
+不会把它作为新增参数改变原函数。其他值会报错。`inner_iters=500` 仍为原内层
+迭代上限；外层逐步 KKT、当前 N/E/R 规则和 `check=0` 保持。
+
+共同 `F_xi` 和 KKT 仍按当前定义计算。原始内核的 `xi` 只进入更新分母，本次不把
+这一更新称为精确求解正则化列子问题。更严格精度应另设外层 KKT 实验，不能用
+`inner_tolerance=1e-4` 修改原内层。
 
 ### 变量名与默认名称不一致
 
@@ -213,9 +222,11 @@ disp(Q(:,{'method','start','F_xi','f_data','kkt_relative', ...
 ## 7. 继续运行与来源记录
 
 相同 `outdir` 下只允许在数据、选择、配置和实现均一致时继续未完成的运行。
-更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_02`。
+更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_originalAHALS_02`。
 新增入口记录自己的文件哈希、三个输入文件的哈希和当前求解器源签名。
 原 stage-one / stage-two 的签名检查保持原样。
 
-这些根目录入口不改变已有求解器代码。旧 instance 的数据可以复用；旧算法
-曲线不会被改名冒充当前 KKT / N/E/R 结果，新增指标来自本次真实保存的迭代点。
+当前旧 instance 示例使用 `manual_selection_originalAHALS_01` 新目录，记录恢复后的
+原始 AHALS 版本。之前使用修改版内核的运行保留在其原目录，不能与本次运行混写
+或合并，也不能改旧 manifest 强行续写。旧 instance 的数据仍可复用；新增指标
+来自本次真实保存的迭代点，旧算法曲线不会被改名作为当前结果。

@@ -9,7 +9,7 @@ run('revision/round2/rr2_stage1_tau.m');
 
 The setup script configures project and external-package paths, reuses an existing compiled lbfgsb_wrapper, and compiles only when the MEX is missing. Missing package locations are reported with path instructions. The manual install and addpath commands below remain useful for first installation or troubleshooting. The two-stage experiment is documented in [the Chinese workflow](../round2/README_zh.md); Stage 2 starts only after the author selects methods.
 
-The two adapters minimize exactly the same objective as the revised block methods:
+The two external adapters optimize the objective used by the common reporting and KKT checks:
 
 \[
 F(U)=\tfrac12\|Y-\sum_{r=1}^{R}u_r^{(1)}\circ\cdots\circ u_r^{(N)}\|_F^2
@@ -17,6 +17,8 @@ F(U)=\tfrac12\|Y-\sum_{r=1}^{R}u_r^{(1)}\circ\cdots\circ u_r^{(N)}\|_F^2
 \]
 
 They receive the same saved `U0`, rank, data and `xi`. The code does not normalize or rebalance factors during either solver. Such changes would change the regularization penalty. A separate `xi=0` accuracy experiment is supported, but does not establish any positive-`xi` compactness result.
+
+The block methods now use the restored original five-input `BCD_blkUpdt`, including its original update, stopping and safety logic. That kernel uses `xi` only in its update denominator. It is not presented as an exact minimizer of the regularized column subproblem above. This restoration leaves the common `F_xi`, gradient and KKT definitions unchanged; analysis of the previously modified exact-ridge kernel does not automatically apply to this version.
 
 These are genuine external optimization engines with project adapters. They are not replacements named after the external algorithms. External dependencies are not bundled. The benchmark raises an error if a requested engine is missing; it never silently drops it from a comparison.
 
@@ -151,7 +153,9 @@ G(U)=x-\max(0,x-\nabla F(x)),\qquad
 \mathrm{kkt\_rel}=\|G(U)\|_2/\max(1,\|x\|_2),\quad x=\mathrm{pack}(U).
 \]
 
-All 23 default configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The main batch uses ten instances per class and ten starts per instance; all methods receive the same tensor and exact initial factors for each (class, instance, start). Every class has max_iters=1000 and stop_tolerance=kkt_target=1e-6. Block-method inner settings are inner_tolerance=0.1 and inner_iters=500; the GN conjugate-gradient settings above are separate parameters. The existing additional shared 60-second time budget is inherited from the preceding protocol, not newly specified in the ten-by-ten request. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
+All 23 default configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The main batch uses ten instances per class and ten starts per instance; all methods receive the same tensor and exact initial factors for each (class, instance, start). Every class has max_iters=1000 and stop_tolerance=kkt_target=1e-6. Block-method inner settings are inner_tolerance=0.1 and inner_iters=500. The 0.1 field records the original kernel's fixed squared-update ratio, not a relative norm tolerance; other values are rejected. The 500 setting is still the inner iteration cap. The GN conjugate-gradient settings above are separate parameters. The existing additional shared 60-second time budget is inherited from the preceding protocol, not newly specified in the ten-by-ten request. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
+
+Restored-kernel batches use `revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS/`, and Stage 2 reads that same root. Keep results generated with the previously modified kernel in their original directories; do not combine them with this version or change old manifests to force resume.
 
 The adapters reuse the optimizer's gradient at the current accepted point; they do not calculate an extra full gradient just to construct KKT. Positive native objective/step tolerances are zeroed. Legacy gtol/ftol/xtol are compatibility fields, not distinct accuracy rules. Native numerical returns are retained separately unless the actual returned point meets the common KKT condition.
 

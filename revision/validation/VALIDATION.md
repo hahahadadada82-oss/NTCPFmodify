@@ -1,5 +1,17 @@
 # Validation record
 
+> **Current scope, 2026-12-01: original AHALS restored.** The current
+> `BCD_blkUpdt` is restored from the original implementation at commit
+> `ed568f2`, including its update, fixed squared-update stopping rule and
+> safety procedure. The exact-ridge column optimum and positive-xi reference
+> descent analyses recorded below concern the earlier modified-kernel version.
+> They do not establish a convergence proof or runtime validation for the
+> restored original kernel. The current `r4_check_original_ahals` checks the
+> original file fingerprint and hand-computed examples; it must be run in the
+> actual MATLAB environment. This scope note does not rewrite the author's
+> convergence proof or claim that the restored-kernel numerical checks have
+> been executed here.
+
 Date: 2026-11-30.
 
 ## Completed in this workspace

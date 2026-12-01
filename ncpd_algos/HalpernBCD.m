@@ -44,6 +44,7 @@ coefficient_fallbacks=0; coefficient_calls=0; outside_count=0;
 fallback_reasons=struct(); base_mttkrp=0; reference_mttkrp=0;
 base_inner_sweeps=0; reference_inner_sweeps=0;
 base_column_updates=0; reference_column_updates=0;
+base_block_calls=0;
 extra_mttkrp=0; reused_mttkrp=0; reference_reused_mttkrp=0;
 num_checks=0; reference_failures=0; reference_time=0; safeguard_time=0;
 coefficient_time=0; diagnostic_local_time=0; diagnostic_objective_failures=0;
@@ -69,10 +70,11 @@ for i=1:itermax
                 P=ntcpf_mode_rhs(block,Y_mode,candidate{1},candidate{2},candidate{3});
                 base_mttkrp=base_mttkrp+1;
             end
-            [base,inner_info]=BCD_blkUpdt(xi,candidate{block},Q,P, ...
-                inneritermax,settings.inner_tolerance);
-            base_inner_sweeps=base_inner_sweeps+inner_info.sweeps;
-            base_column_updates=base_column_updates+inner_info.column_updates;
+            % Call the author's original five-argument AHALS kernel intact.
+            % It does not return inner sweep counts; do not fabricate them.
+            base=BCD_blkUpdt(xi,candidate{block},Q,P,inneritermax);
+            base_block_calls=base_block_calls+1;
+            base_inner_sweeps=NaN; base_column_updates=NaN;
             coeff_clock=tic;
             [beta,base,coefficient]=halpernstep(i,anchor{block}, ...
                 previous_operator{block},X{block},base,stepmethod,modify,history);
@@ -272,11 +274,20 @@ out.total_mttkrp=initialization_mttkrp+base_mttkrp+reference_mttkrp+extra_mttkrp
 out.num_mttkrp=out.total_mttkrp;
 out.base_inner_sweeps=base_inner_sweeps; out.reference_inner_sweeps=reference_inner_sweeps;
 out.base_column_updates=base_column_updates; out.reference_column_updates=reference_column_updates;
-out.operation_counts_complete=counts_complete; out.reference_history=settings.reference_history;
-out.reference_map='one cyclic HALS column sweep per factor';
-out.positive_ridge_theory_eligible=check==1 && xi>0 && reference_failures==0 && ...
-    any(strcmp(status,{'iteration_limit','time_limit','stopping_tolerance'}));
-out.theory_scope='Periodic checkpoint subsequence only; finite outputs are assessed by the reported KKT residual.';
+out.base_block_calls=base_block_calls;
+out.inner_solver='original_ahals_v1';
+out.inner_stopping_rule='original_squared_update_ratio_v1';
+out.inner_tolerance=0.1;
+out.inner_work_counts_available=base_block_calls==0;
+out.mttkrp_counts_complete=counts_complete;
+out.operation_counts_complete=counts_complete && out.inner_work_counts_available;
+out.reference_history=settings.reference_history;
+out.reference_map='one original-AHALS column sweep per factor';
+% The preserved kernel has xi only in its denominator. It is not the
+% rewritten exact ridge-column minimizer used by the preceding revision.
+out.positive_ridge_theory_eligible=false;
+out.theory_scope=['Original AHALS kernel preserved. No automatic exact-ridge reference ', ...
+    'theorem certification; outputs are assessed by the unchanged common KKT residual.'];
 out.diagnostic_local=settings.diagnostic_local; out.diagnostic_local_time=diagnostic_local_time;
 if settings.diagnostic_local, out.local_extra_decrease=local_decrease(1:last_completed,:); end
 if isStore

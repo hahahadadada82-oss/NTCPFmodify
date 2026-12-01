@@ -37,7 +37,7 @@ for s=1:numel(out.checkpoint_iters)
             other=setdiff(1:3,n);
             Q=(B{other(1)}'*B{other(1)}).*(B{other(2)}'*B{other(2)});
             P=ntcpf_mode_rhs(n,modes,B{1},B{2},B{3});
-            B{n}=BCD_blkUpdt(cfg.xi,B{n},Q,P,cfg.inner_iters,cfg.inner_tolerance);
+            B{n}=BCD_blkUpdt(cfg.xi,B{n},Q,P,cfg.inner_iters);
         end
     end
     base=r4_metrics(B,problem); initial=r4_metrics(Z,problem);

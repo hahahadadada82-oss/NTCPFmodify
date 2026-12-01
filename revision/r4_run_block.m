@@ -40,6 +40,9 @@ result.method_history=spec.history; result.method_modification=spec.modification
 result.gamma_rule=spec.gamma_rule; result.method_canonical_id=spec.canonical_id;
 result.method_spec=spec; result.halpern_safeguard=safeguard;
 result.acceptance_mode=acceptance_mode;
+result.inner_solver='original_ahals_v1';
+result.inner_stopping_rule='original_squared_update_ratio_v1';
+result.inner_tolerance=0.1;
 result.trace.t=core_offset+[out.t0,reshape(out.t,1,[])];
 result.trace.F=[out.initial_F,reshape(out.fregu,1,[])];
 result.trace.fit=[out.f0,reshape(out.f,1,[])];

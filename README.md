@@ -33,7 +33,7 @@ run('revision/round2/rr2_stage2_median.m');
 ```
 
 入口自动识别仓库路径，默认结果目录为
-`revision/results/reviewer4_kkt_ner_23_10x10_explicitN/`。第一阶段的 19 个 Halpern 配置
+`revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS/`。第一阶段的 19 个 Halpern 配置
 全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
 不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
 全部方法每个实际外层迭代使用同一个 KKT 残差阈值 1e-6 停机，median 默认继承同一规则。
@@ -45,9 +45,15 @@ HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个�
 十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
 MATLAB 数值实验仍需在作者的实验环境运行。
 
-正在运行的旧进程不会自动改名；已有批次可继续使用对应的旧代码和旧目录。
-更新后的显式 N 批次使用上述 `_explicitN` 新目录，旧结果保持原样。
-不要修改已有 `manifest` 或 `source_signature` 来强行续写旧批次；本轮不提供结果迁移。
+当前内层 `BCD_blkUpdt` 恢复为原始 AHALS 文件，保留原更新、停止和 safety 逻辑。
+`inner_tolerance=0.1` 表示原内核固定的**平方更新量比例**，不是范数比 0.1；
+外层仅保留该字段作兼容检查，传入其他值会报错。`inner_iters=500` 仍为原内核的迭代上限。
+共同 `F_xi` 和 KKT 定义保持不变；原内核中的 `xi` 只进入分母，不能将其称作
+精确求解正则化列子问题的更新。
+
+恢复原内核后的新批次使用上述 `_originalAHALS` 新目录，第二阶段指向同一目录。
+之前使用修改版内核得到的结果保留在原目录，不能与恢复后的运行混写或合并。
+不要修改已有 `manifest` 或 `source_signature` 来强行续写；这次不迁移旧结果。
 
 ## 直接复用旧 instance 运行 median
 
@@ -107,7 +113,7 @@ The included Tensor Toolbox is distributed with its own license and attribution 
 # Reviewer 4 revision
 
 The new revision entry point is [`revision/README.md`](revision/README.md).
-It documents the corrected regularized HALS/reference sweep, the restored N/E/R mechanism with a new gamma definition, common per-iterate
+It documents the restored original AHALS block kernel, the N/E/R mechanism with a new gamma definition, common per-iterate
 KKT stopping, cached objectives and gradients, two all-at-once baselines,
 reproducible paired experiments, and manuscript replacement material.
 

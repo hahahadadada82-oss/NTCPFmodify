@@ -11,18 +11,20 @@ delta=r4_reconstruct(U,problem)-Y;
 assert(norm(delta(:))<1e-12,'Legacy and shared tensor conventions disagree.');
 report.gradients=r4_check_gradients();
 report.kkt_cache=r4_check_kkt_cache();
+report.original_ahals=r4_check_original_ahals();
 report.method_dispatch=r4_check_methods(true); % 19 defaults plus legacy HC alias checks
 report.common_stopping=r4_check_stopping(include_external);
 U0={rand(5,2),rand(6,2),rand(4,2)};
 [~,modes]=dim_norm_mode(Y);
-[A,B,C]=BCD_reference_sweep(modes,U0{1},U0{2},U0{3},problem.xi,100);
-m0=r4_metrics(U0,problem); mb=r4_metrics({A,B,C},problem);
-assert(mb.objective<=m0.objective+1e-12,'Reference sweep is not descending.');
+m0=r4_metrics(U0,problem);
+% The preserved original kernel uses xi only in its denominator. Check
+% reference data-fit descent at xi=0; this makes no positive-ridge claim.
+reference_problem=r4_problem(Y,2,0);
+[A,B,C]=BCD_reference_sweep(modes,U0{1},U0{2},U0{3},0,100);
+reference_initial=r4_metrics(U0,reference_problem);
+mb=r4_metrics({A,B,C},reference_problem);
+assert(mb.fit<=reference_initial.fit+1e-12,'Unregularized reference data fit increased.');
 assert(all(A(:)>=0) && all(B(:)>=0) && all(C(:)>=0),'Reference infeasible.');
-% A one-variable ridge NNLS has a known exact answer. This catches the old
-% missing xi*A gradient, rather than merely testing the same formula twice.
-answer=BCD_blkUpdt(0.5,10,2,3,1,0.1);
-assert(abs(answer-1.2)<1e-12,'Ridge HALS update does not solve its column problem.');
 [beta,~]=halpernstep(1,U0{1},U0{1},U0{1},U0{1},'HFB','N','BF');
 assert(isfinite(beta),'Degenerate Halpern coefficient is not safeguarded.');
 cfg=r4_config('smoke'); cfg.max_time=Inf; cfg.max_iters=5;

@@ -16,16 +16,18 @@ run('revision/round2/rr2_stage1_tau.m');
 
 requirements.m collects project and external-package paths in one place, detects existing packages and the compiled MEX, and reuses an existing lbfgsb_wrapper. If paths are missing, follow its instructions and edit the two root settings; no manual addpath list is needed for the normal workflow. Manual path setup remains available in the Chinese workflow. Optional small numerical checks can be run with r4_preflight(true) before the formal batch.
 
-The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN. Running old processes do not automatically adopt the new names; an existing batch can continue with its original code and directory. Keep old results unchanged and use this new directory for an updated explicit-N batch. Do not edit an existing manifest or source_signature to force a resume; this change does not include result migration. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
+The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN_originalAHALS. Stage 2 reads the same root. This batch restores the original AHALS block kernel; results from the previously modified kernel remain in their original directories and must not be appended to or pooled with this batch. Do not edit an existing manifest or source_signature to force a resume. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
 
 ## Common objective and stopping rule
 
-All methods minimize
+The common reported objective and KKT residual use
 
 \[
 F(U)=\tfrac12\|Y-\operatorname{CP}(U)\|_F^2
 +\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2,\qquad U^{(n)}\ge0.
 \]
+
+The original five-input, one-output `BCD_blkUpdt` is preserved, including its update, stopping and safety logic. Its `xi` appears only in the update denominator. This restoration does not change the common objective or gradient definition above, and does not claim that the original block kernel exactly minimizes the regularized column subproblem. The external adapters optimize the displayed objective using their own algorithms.
 
 Use x=pack(U) and the SAME residual
 
@@ -86,7 +88,7 @@ Runtime includes initialization, online KKT, callbacks, logging and actual final
 
 ## Data protocol
 
-r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Observation noise is controlled by noise_levels, independently of xi.
+r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Here 0.1 records the original kernel's fixed ratio of squared update amounts: its accumulated `eps` is compared with `0.1*eps0`. It is not a relative Frobenius-norm threshold of 0.1. The outer compatibility field must remain 0.1; other values raise an error rather than change the kernel. `inner_iters=500` remains its iteration cap. Observation noise is controlled by noise_levels, independently of xi.
 
 The formal batch is ten classes x ten tensor instances x ten starts per instance x twenty-three configurations = 23,000 solver runs. Each class contains 100 paired problems and 2,300 solver runs. For a given (class, instance, start), every method receives the same tensor and the exact same initial factor tuple. The ten starts differ within each instance; randomized method execution order does not alter these pairings. Every class uses max_iters=1000, inner_tolerance=0.1, inner_iters=500, and stop_tolerance=kkt_target=1e-6. Source signatures and configuration signatures prevent resume into a different implementation.
 
@@ -129,7 +131,7 @@ r4_check_modifications tests gamma and reference/base semantics. r4_check_stoppi
 
 ## Supplemental studies and manuscript material
 
-The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter inner iterations, noiseless accuracy, periodic protection and prepared real data. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
+The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter outer KKT accuracy, noiseless accuracy, periodic protection and prepared real data. The earlier `inner_tolerance=1e-4` experiment is disabled because the original AHALS kernel and its fixed stopping parameter must remain unchanged. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
 
 The older files in manuscript/ are discussion drafts. Their old E/R-removal and change-based stopping passages are superseded by this revision and must be updated before use. This code change does not automatically replace the author's selected convergence proof.
 

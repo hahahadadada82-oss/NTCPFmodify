@@ -41,6 +41,7 @@ restart_record=false(1,itermax); accepted_extrapolation=false(1,itermax);
 beta_used=NaN(1,itermax); betamax_used=NaN(1,itermax);
 base_mttkrp=0; extra_mttkrp=0; reused_mttkrp=0; extra_mttkrp_iters=zeros(1,0);
 base_inner_sweeps=0; base_column_updates=0;
+base_block_calls=0;
 objective_evaluations=1; gradient_evaluations=1;
 accepted_objective_evaluations=1; extrapolation_fallbacks=0;
 last_completed=0; status='iteration_limit'; failure_message=''; counts_complete=true;
@@ -70,10 +71,10 @@ for i=1:itermax
                 base_mttkrp=base_mttkrp+1;
             end
             previous_block=base_point{block};
-            [base_point{block},inner_info]=BCD_blkUpdt(xi,previous_block,Q,P, ...
-                inneritermax,settings.inner_tolerance);
-            base_inner_sweeps=base_inner_sweeps+inner_info.sweeps;
-            base_column_updates=base_column_updates+inner_info.column_updates;
+            % Preserve the original AHALS implementation and its stopping rule.
+            base_point{block}=BCD_blkUpdt(xi,previous_block,Q,P,inneritermax);
+            base_block_calls=base_block_calls+1;
+            base_inner_sweeps=NaN; base_column_updates=NaN;
             extrapolated=base_point{block}+beta*(base_point{block}-previous_block);
             if any(~isfinite(extrapolated(:)))
                 extrapolated=base_point{block}; extrapolation_fallbacks=extrapolation_fallbacks+1;
@@ -185,9 +186,15 @@ out.kkt_mttkrp=kkt_mttkrp; out.reused_mttkrp=reused_mttkrp;
 out.total_mttkrp=initialization_mttkrp+base_mttkrp+extra_mttkrp;
 out.num_mttkrp=out.total_mttkrp;
 out.base_inner_sweeps=base_inner_sweeps; out.base_column_updates=base_column_updates;
+out.base_block_calls=base_block_calls;
+out.inner_solver='original_ahals_v1';
+out.inner_stopping_rule='original_squared_update_ratio_v1'; out.inner_tolerance=0.1;
+out.inner_work_counts_available=base_block_calls==0;
+out.mttkrp_counts_complete=counts_complete;
 out.reference_mttkrp=0; out.reference_time=0; out.reference_failures=0;
 out.num_checks=0; out.coefficient_fallbacks=0;
-out.extrapolation_fallbacks=extrapolation_fallbacks; out.operation_counts_complete=counts_complete;
+out.extrapolation_fallbacks=extrapolation_fallbacks;
+out.operation_counts_complete=counts_complete && out.inner_work_counts_available;
 out.nonnegative_pairing_projection=all(projMode==1);
 out.her_restart_objective=restart_objective; out.restart_objective=restart_objective;
 out.restart_surrogate_xi=surrogate_xi;
