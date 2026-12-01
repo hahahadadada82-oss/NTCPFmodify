@@ -73,7 +73,7 @@ for f=1:numel(fractions)
         sub=results(mask,:); [~,order]=sort(sub.start); data(:,k)=100*sub.accuracy(order);
     end
     colors=vertcat(method_styles.color);
-    boxplot(ax,data,'Labels',cfg.methods,'Colors',colors); hold(ax,'on');
+    boxplot(ax,data,'Labels',{method_styles.label},'Colors',colors); hold(ax,'on');
     for k=1:numel(cfg.methods)
         plot(ax,k+linspace(-0.05,0.05,cfg.starts),data(:,k),'LineStyle','none', ...
             'Marker',method_styles(k).marker,'MarkerSize',3.5,'Color',method_styles(k).color);

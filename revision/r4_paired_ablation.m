@@ -3,7 +3,7 @@ function diagnostic = r4_paired_ablation(Y,U0,cfg,method)
 % This diagnostic run stores factors and is NOT used for timing profiles.
 % Candidate values come from the original anchored trajectory (the anchor
 % is never reset to a checkpoint). Baseline q-sweeps start at the same Z.
-if nargin<4, method='HFB-BF'; end
+if nargin<4, method='HFB-N-BF'; end
 r4_setup();
 if ~isfield(cfg,'halpern_safeguard') || ...
         ~(isscalar(cfg.halpern_safeguard) && ...

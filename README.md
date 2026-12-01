@@ -32,17 +32,21 @@ run('revision/round2/rr2_stage2_median.m');
 ```
 
 入口自动识别仓库路径，默认结果目录为
-`revision/results/reviewer4_kkt_ner_23_10x10/`。第一阶段的 19 个 Halpern 配置
+`revision/results/reviewer4_kkt_ner_23_10x10_explicitN/`。第一阶段的 19 个 Halpern 配置
 全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
 不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
 全部方法每个实际外层迭代使用同一个 KKT 残差阈值 1e-6 停机，median 默认继承同一规则。
-N/E/R 使用新的历史修正幅度；HC 只运行 `HC-BF` 一个代表，
+N/E/R 使用新的历史修正幅度；HC 只运行 `HC-N-BF` 一个代表，
 HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个。
 每类 10 个 instances、每实例 10 个不同初值；同一个 `(class,dataset,start)`
 的所有方法共享完全相同的张量与初始因子。所有主实验类别 `max_iters=1000`、
 `inner_tolerance=0.1`、`inner_iters=500`、KKT 容差 `1e-6`。
 十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
 MATLAB 数值实验仍需在作者的实验环境运行。
+
+正在运行的旧进程不会自动改名；已有批次可继续使用对应的旧代码和旧目录。
+更新后的显式 N 批次使用上述 `_explicitN` 新目录，旧结果保持原样。
+不要修改已有 `manifest` 或 `source_signature` 来强行续写旧批次；本轮不提供结果迁移。
 
 ## Archived example setup (optional)
 

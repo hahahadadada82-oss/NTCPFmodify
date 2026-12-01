@@ -7,6 +7,8 @@ modifications={'N','E','R'}; histories={'BF','AF'};
 ids=r4_method_ids(); specs=r4_method_specs(ids);
 assert(numel(ids)==23 && numel(unique({specs.canonical_id}))==23);
 assert(nnz([specs.is_halpern])==19 && nnz(strcmp({specs.trajectory_id},'HC'))==1);
+assert(isequal({specs.display_id},ids), ...
+    'Every default execution ID must use the explicit display spelling.');
 for k=1:numel(families)
     for m=1:numel(modifications)
         for q=1:numel(histories)
@@ -15,12 +17,13 @@ for k=1:numel(families)
             assert(strcmp(spec.family,families{k}) && ...
                 strcmp(spec.modification,modifications{m}) && strcmp(spec.history,histories{q}));
             assert(strcmp(spec.gamma_rule,'previous_correction_budget_v1'));
+            assert(strcmp(spec.id,id) && strcmp(spec.display_id,id));
             if strcmp(spec.family,'HC')
-                % Historical HC aliases remain readable, but only HC-BF
+                % Historical HC aliases remain readable, but only HC-N-BF
                 % belongs to the default formal experiment list.
-                assert(strcmp(spec.trajectory_id,'HC') && any(strcmp(ids,'HC-BF')));
+                assert(strcmp(spec.trajectory_id,'HC') && any(strcmp(ids,'HC-N-BF')));
             else
-                assert(any(strcmp(ids,spec.canonical_id)));
+                assert(any(strcmp(ids,spec.display_id)));
             end
         end
     end

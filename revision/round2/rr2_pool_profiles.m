@@ -125,7 +125,7 @@ ax=axes(fig); hold(ax,'on');
 for s=reshape(included,1,[])
     style=method_styles(s);
     plot(ax,NaN,NaN,'Color',style.color,'LineStyle',style.line_style, ...
-        'Marker',style.marker,'LineWidth',1.6,'DisplayName',methods{s});
+        'Marker',style.marker,'LineWidth',1.6,'DisplayName',style.label);
     stairs(ax,tau,rho(:,s),'LineWidth',1.6,'LineStyle',style.line_style, ...
         'Color',style.color,'HandleVisibility','off');
     markers=unique(round(linspace(1,numel(tau),min(10,numel(tau)))));

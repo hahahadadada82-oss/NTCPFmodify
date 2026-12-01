@@ -97,7 +97,7 @@ for p=1:size(scopes,1)
                 for s=1:numel(methods)
                     ix=find(strcmp(quality.method(plot_ix),methods{s}));
                     [q,n]=quantiles(values(ix,:));
-                    draw_quantiles(ax,grid,q,styles(s),methods{s},floor_value);
+                    draw_quantiles(ax,grid,q,styles(s),styles(s).label,floor_value);
                     any_finite=any_finite || any(n>0);
                     for t=1:numel(grid)
                         entry.class_id=c; entry.dataset=dataset; entry.method=methods{s};

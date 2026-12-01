@@ -2,7 +2,7 @@ function outputs = rr2_plot_accuracy(outdir,dataset_ids,selected_methods)
 %RR2_PLOT_ACCURACY Plot saved absolute fitting trajectories and final quality.
 %   rr2_plot_accuracy(outdir)
 %   rr2_plot_accuracy(outdir,1)  % fixed first tensor, all saved starts
-%   rr2_plot_accuracy(outdir,1,{'HFA-BF','HFB-AF','GN'}) % selected methods
+%   rr2_plot_accuracy(outdir,1,{'HFA-N-BF','HFB-N-AF','GN'}) % selected methods
 % Optional dataset_ids is a vector of positive integer dataset IDs, selected
 % from result.dataset, not file order. Omit it (or use []) for all datasets.
 % Supports the actual run_reviewer4 / rr2_run_observed result schemas.
@@ -42,7 +42,10 @@ else
 end
 methods=source_methods(chosen);
 method_specs=cfg.method_specs(chosen);
-selected_methods={method_specs.canonical_id};
+% Preserve actual source IDs for record lookup. Canonical IDs are internal
+% compatibility keys, not display labels or new output-directory names.
+selected_methods=methods;
+selected_labels={method_specs.display_id};
 [method_styles,~]=rr2_method_styles(methods,cfg.history);
 assert(isscalar(cfg.max_time) && isfinite(cfg.max_time) && cfg.max_time>0, ...
     'A finite positive cfg.max_time is required for the common plotting horizon.');
@@ -57,7 +60,7 @@ if ~isempty(dataset_ids)
     plotdir=fullfile(plotdir,tag);
 end
 if explicit_selection
-    tags=cellfun(@(x)regexprep(x,'[^a-zA-Z0-9]','_'),selected_methods,'UniformOutput',false);
+    tags=cellfun(@(x)regexprep(x,'[^a-zA-Z0-9]','_'),selected_labels,'UniformOutput',false);
     plotdir=fullfile(plotdir,['methods_',strjoin(tags,'__')]);
 end
 if ~isfolder(plotdir), mkdir(plotdir); end
@@ -256,7 +259,7 @@ for c=reshape(classes,1,[])
         ix=class_ix(local);
         [fq,fn]=column_quantiles(fit_curves(ix,:));
         [rq,rn]=column_quantiles(relative_curves(local,:));
-        line_name=sprintf('%s (paired n=%d)',methods{s},numel(ix));
+        line_name=sprintf('%s (paired n=%d)',method_styles(s).label,numel(ix));
         draw_band(axes_list(1),gridt,fq,method_styles(s),line_name,fit_floor);
         draw_band(axes_list(2),gridt,rq,method_styles(s),line_name,rel_floor);
         for it=1:numel(gridt)
@@ -371,7 +374,7 @@ assert(fid>=0,'Could not open plot policy file.');
 guard=onCleanup(@()fclose(fid)); %#ok<NASGU>
 for k=1:numel(policy), fprintf(fid,'%s\n',policy{k}); end
 save(fullfile(plotdir,'accuracy_plot_manifest.mat'),'cfg','gridt','policy','figures','dataset_ids', ...
-    'source_methods','selected_methods','method_specs','history_output');
+    'source_methods','selected_methods','selected_labels','method_specs','history_output');
 outputs=struct('directory',plotdir,'figures',{figures}, ...
     'n_saved_runs',height(quality),'n_complete_pairs',sum([coverage_rows.complete_pair]));
 fprintf('Saved absolute accuracy plots and tables to %s\n',plotdir);
@@ -503,7 +506,7 @@ for j=1:numel(metrics)
     for s=1:numel(methods)
         ix=class_ix(strcmp(quality.method(class_ix),methods{s}));
         v=quality.(metrics{j})(ix); v=sort(v(isfinite(v) & v>=0));
-        label=sprintf('%s (%d/%d finite)',methods{s},numel(v),numel(ix));
+        label=sprintf('%s (%d/%d finite)',styles(s).label,numel(v),numel(ix));
         if isempty(v)
             plot(ax,NaN,NaN,'Color',styles(s).color,'LineStyle',styles(s).line_style, ...
                 'Marker',styles(s).marker,'LineWidth',1.6,'DisplayName',label);
@@ -595,7 +598,7 @@ for j=1:numel(metric_names)
     end
     ax=nexttile(layout); bars=bar(ax,fractions,'grouped');
     for s=1:numel(methods)
-        bars(s).FaceColor=styles(s).fill_color; bars(s).DisplayName=methods{s};
+        bars(s).FaceColor=styles(s).fill_color; bars(s).DisplayName=styles(s).label;
         bars(s).EdgeColor=styles(s).color; bars(s).LineStyle=styles(s).line_style;
     end
     set(ax,'XTick',1:numel(limits),'XTickLabel', ...

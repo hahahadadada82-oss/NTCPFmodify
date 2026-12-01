@@ -262,7 +262,7 @@ for s=1:numel(methods)
         style.color,'FaceAlpha',0.07,'EdgeColor','none','HandleVisibility','off');
     plot(ax,gridt,max(med,floorvalue),'LineWidth',1.6,'Color',style.color, ...
         'LineStyle',style.line_style, ...
-        'DisplayName',methods{s});
+        'DisplayName',style.label);
 end
 set(ax,'YScale','log','FontSize',10); grid(ax,'on');
 xlabel(ax,'Elapsed time (s)'); ylabel(ax,'Normalized gap to best observed reference');
@@ -311,7 +311,7 @@ ax=axes(fig); hold(ax,'on');
 for s=1:numel(profile.methods)
     style=r4_method_style(profile.methods{s},legacy_history);
     plot(ax,NaN,NaN,'Color',style.color,'LineStyle',style.line_style, ...
-        'Marker',style.marker,'LineWidth',1.6,'DisplayName',profile.methods{s});
+        'Marker',style.marker,'LineWidth',1.6,'DisplayName',style.label);
     stairs(ax,profile.tau,profile.rho(:,s),'LineWidth',1.6, ...
         'Color',style.color,'LineStyle',style.line_style,'HandleVisibility','off');
     markers=unique(round(linspace(1,numel(profile.tau),min(10,numel(profile.tau)))));

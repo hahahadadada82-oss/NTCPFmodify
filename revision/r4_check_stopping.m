@@ -36,6 +36,8 @@ for class_id=1:10
     class_specs=r4_method_specs(c.methods,c.history);
     assert(nnz(strcmp({class_specs.family},'HC'))==1, ...
         'The formal comparison must run the HC trajectory only once.');
+    assert(isequal({class_specs.display_id},c.methods) && any(strcmp(c.methods,'HC-N-BF')), ...
+        'Every class must retain explicit N/E/R execution labels.');
 end
 default_options=r4_options();
 assert(default_options.stop_tolerance==1e-6);

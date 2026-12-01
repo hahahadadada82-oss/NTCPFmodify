@@ -7,11 +7,11 @@
 % logging never triggers a reference or rollback; the shared stopping test
 % checks the SAME normalized projected-gradient residual at every outer point.
 % Every class: 10 tensors x 10 paired starts, KKT <= 1e-6, at most 1000
-% outer iterations. HC-BF is the only HC representative; it runs only once
+% outer iterations. HC-N-BF is the only HC representative; it runs only once
 % per paired trial, and its saved curve is reused in all N/E/R panels.
 helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
-outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10');
+outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN');
 class_ids=1:10; % Edit this list to run a specified subset of the ten classes.
 
 addpath(fullfile(repo,'revision'));

@@ -1,10 +1,10 @@
 function specs = r4_method_specs(methods,legacy_history)
 %R4_METHOD_SPECS Resolve a list and reject repeated declared configurations.
-% The default list contains only HC-BF. Explicit historical HC settings
+% The default list contains only HC-N-BF. Explicit historical HC settings
 % remain accepted for old metadata and small compatibility checks, although
-% they are not repeated in the formal comparison. Bare HFB, HFB-BF, and
-% HFB-N-BF resolve to the same
-% declared configuration and may not appear together.
+% they are not repeated in the formal comparison. Bare HFB, historical
+% HFB-BF, and current HFB-N-BF share an internal matching key and may not
+% appear together. Display labels always include N/E/R explicitly.
 if nargin<2, legacy_history='BF'; end
 if ischar(methods) || isstring(methods), methods=cellstr(methods); end
 if ~iscell(methods) || isempty(methods)

@@ -1,6 +1,7 @@
 Reviewer 4：图表对应与补充实验（2026-12-01）
 
-本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。旧式(51)停机、旧恒零gamma和默认固定预算median已经替代。所有新结果需重跑，不能改名旧曲线。
+本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。旧式(51)停机、旧恒零gamma和默认固定预算median已经替代。旧停机或旧 gamma 协议的结果需重跑，不能改名旧曲线。本次显式补写 N 只统一配置名称，不改变算法更新或精度参数。
+正在运行的旧进程不自动改名；已有批次按旧代码继续。更新后的新批次使用 reviewer4_kkt_ner_23_10x10_explicitN 目录，旧结果保留；不修改已有 manifest/source_signature 强行续写，本轮不提供结果迁移。
 
 常规入口（MATLAB 当前目录为仓库根目录）：
   run('requirements.m');
@@ -22,7 +23,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 二、补充实验共同初始化
 
 完成stage1且人工确定selected_methods后：
-  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10','main_index.mat'));
+  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN','main_index.mat'));
   main_dirs=index.main_dirs; mainopts=index.mainopts; outroot=index.outroot;
   optional_root=fullfile(outroot,'optional_selected');
   if ~isfolder(optional_root), mkdir(optional_root); end

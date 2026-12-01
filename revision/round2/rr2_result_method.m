@@ -41,7 +41,7 @@ if isfield(result,'method_spec')
     source='validated saved method_spec';
 end
 % The acceptance protocol is independent of the family/history ID. In
-% particular an unchecked HC-BF result is not a safeguarded HC-BF result.
+% particular an unchecked HC-N-BF result is not a safeguarded HC-N-BF result.
 flag=false;
 if spec.is_halpern
     flag=true; % Historical manifests without this field used the safeguard.

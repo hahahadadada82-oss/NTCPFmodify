@@ -1,8 +1,10 @@
 # Reviewer 4：统一 KKT 停机、N/E/R 与两个独立实验阶段
 
-使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_23_10x10/。
+使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_23_10x10_explicitN/。
 
 以下 MATLAB/MEX/Tensorlab 数值运行需要在作者的实验机器执行。准备环境中的源代码检查不等于已复现论文结果。
+
+正在运行的旧进程不会自动采用新名称；已有批次可在对应旧代码和旧目录下继续。更新后的显式 N 批次使用 `_explicitN` 新目录，旧结果保留。本轮不提供结果迁移，不要修改旧 `manifest` 或 `source_signature` 强行续写。
 
 ## 1. 路径、外部依赖与检查
 
@@ -82,7 +84,7 @@ methods = r4_method_ids();
 numel(methods)    % 23
 ~~~
 
-构成为：4 个基线 AHALS/HER/L-BFGS-B/GN、1 个 HC 代表，以及 HA/HFA/HFB × N/E/R × BF/AF 的 18 个动态系数配置，共 23 个。HC 代表使用兼容原代码的 ID：HC-BF。N 保留原名称，例如 HFA-BF、HFA-AF；E/R 使用 HFA-E-BF、HFA-R-AF 等明确名称。
+构成为：4 个基线 AHALS/HER/L-BFGS-B/GN、1 个 HC 代表，以及 HA/HFA/HFB × N/E/R × BF/AF 的 18 个动态系数配置，共 23 个。HC 代表使用 ID：HC-N-BF。所有 Halpern 配置均显式写出 N/E/R，例如 HFA-N-BF、HFA-N-AF、HFA-E-BF、HFA-R-AF；N 不再省略。旧的省略 N 写法只保留为兼容输入和历史记录别名。
 
 对每一因子块，记 W_k 为本轮 AHALS 输出，X_{k-1} 为上一轮实际采用的因子，W_{k-1} 为上一轮对应的 AHALS 输出：
 
@@ -95,7 +97,7 @@ h_{k-1}=X_{k-1}-W_{k-1},\quad s_k=W_k-X_{k-1},\quad
 
 BF 使用上一轮算子输出作历史参考，并使用未再次投影的调整参考；AF 使用上一轮实际迭代点作历史参考，并将本轮调整参考投影到非负正交象限。R 的调整参考因是可行点的凸组合，额外投影可以不改变它，但历史选择仍可能不同。
 
-**HC 的系数只依赖迭代编号，六个 HC 标签数学上同轨迹，因此正式批次只运行一次 HC-BF。**其余五个等价 HC 标签已从默认列表移除，不再重复计算。历史 ID 仍可用于识别旧记录或显式复现实验；不能把旧结果混入本轮 23 配置的 profile。
+**HC 的系数只依赖迭代编号，六个 HC 标签数学上同轨迹，因此正式批次只运行一次 HC-N-BF。**其余五个等价 HC 标签已从默认列表移除，不再重复计算。历史 ID 仍可用于识别旧记录或显式复现实验；不能把旧结果混入本轮 23 配置的 profile。
 
 ## 4. 第一阶段：全部配置的总 tau-plot
 
@@ -131,7 +133,7 @@ t_{p,m}=\inf\{t:\eta_{p,m}(t)\le10^{-6}\text{ 且 }t\le T_{\max}\}.
 主要输出：
 
 ~~~text
-reviewer4_kkt_ner_23_10x10/
+reviewer4_kkt_ner_23_10x10_explicitN/
   main_index.mat
   main23/legacy_paper_paper/class_01/...class_10/
   total_tau_23_configurations/
@@ -178,7 +180,7 @@ run('revision/round2/rr2_stage2_median.m');
 只有另做固定预算诊断时，才显式选择：
 
 ~~~matlab
-index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10','main_index.mat'));
+index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN','main_index.mat'));
 fixed_dirs = rr2_run_median(index.main_dirs(1:6), selected_methods, ...
     fullfile(index.outroot,'median_fixed_budget_separate'),struct('fixed_budget',true));
 ~~~

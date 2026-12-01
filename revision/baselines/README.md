@@ -137,7 +137,7 @@ the full timing batch's default storage unchanged.
 The formal runner uses 23 default configuration IDs resolved by
 `r4_method_spec`/`r4_method_specs`; these two external engines retain their
 `L-BFGS-B` and `GN` IDs. Every result includes resolved method metadata. See
-`../README.md` for the 19 Halpern configurations: one HC representative (HC-BF) and HA/HFA/HFB x N/E/R x BF/AF. Equivalent HC labels are not repeated in the default batch.
+`../README.md` for the 19 Halpern configurations: one HC representative (HC-N-BF) and HA/HFA/HFB x N/E/R x BF/AF. Equivalent HC labels are not repeated in the default batch.
 The main Halpern-only `halpern_safeguard=false` flag does not disable either
 external optimizer's native acceptance strategy. Their result/details
 metadata use `lbfgsb_native` and `gn_native_trust_region`, respectively.

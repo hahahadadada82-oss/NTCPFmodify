@@ -1,10 +1,11 @@
 function spec = r4_method_spec(method,legacy_history)
 %R4_METHOD_SPEC Resolve solver, N/E/R reference modification, and history.
-% Explicit FAMILY-BF/AF IDs mean N; FAMILY-E/R-BF/AF select the modification.
-% FAMILY-N-BF/AF is also accepted as an alias of the old N ID. Bare family
-% names remain N and use legacy_history (BF when omitted).
+% Current IDs explicitly include FAMILY-N/E/R-BF/AF. Historical FAMILY-BF/AF
+% names remain N aliases; bare families use legacy_history (BF by default).
 % id preserves the normalized requested ID for old result/manifest schemas;
-% canonical_id identifies the declared family/modification/history setting.
+% canonical_id keeps the historical internal matching key for saved metadata
+% (N is implicit in this key only). Never use that key as a display label.
+% display_id always writes N/E/R explicitly for every Halpern method.
 % trajectory_id collapses the six history/modification-independent HC labels.
 if nargin<2 || isempty(legacy_history), legacy_history='BF'; end
 if isstring(method)
@@ -48,6 +49,7 @@ end
 
 function spec=complete_halpern(spec)
 spec.gamma_rule='previous_correction_budget_v1';
+spec.display_id=[spec.family,'-',spec.modification,'-',spec.history];
 if strcmp(spec.modification,'N')
     spec.canonical_id=[spec.family,'-',spec.history];
 else

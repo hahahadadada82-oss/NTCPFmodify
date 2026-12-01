@@ -1,7 +1,7 @@
 % STAGE 2 ONLY: run AFTER you review the stage-one tau plot.
 % Fill selected_methods yourself. An empty list never starts an experiment.
-% Valid IDs: r4_method_ids(); e.g. HFA-BF (N), HFA-E-BF, HFB-R-AF,
-% AHALS, HER, L-BFGS-B, GN. HC-BF is the single HC representative.
+% Valid IDs: r4_method_ids(); e.g. HFA-N-BF, HFA-E-BF, HFB-R-AF,
+% AHALS, HER, L-BFGS-B, GN. HC-N-BF is the single HC representative.
 % You may choose any nonempty distinct subset; three is not enforced.
 % Solver acceptance settings are inherited from stage one, including its
 % disabled Halpern safeguard. This script does not silently enable checks.
@@ -12,7 +12,7 @@ helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
 % If stage one used a custom outroot, point this to that main_index.mat.
 main_index_file=fullfile(repo,'revision','results', ...
-    'reviewer4_kkt_ner_23_10x10','main_index.mat');
+    'reviewer4_kkt_ner_23_10x10_explicitN','main_index.mat');
 selected_methods={};
 median_class_ids=1:6; % Must be among the classes actually run in stage one.
 selection_reason='Author selection after reviewing the full 23-configuration KKT tau plot.';

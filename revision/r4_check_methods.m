@@ -1,6 +1,6 @@
 function report = r4_check_methods(include_dispatch)
 %R4_CHECK_METHODS Check 23 default IDs and legacy Halpern aliases in the core.
-% Formal experiments run HC-BF once. The tiny compatibility checks below
+% Formal experiments run HC-N-BF once. The tiny compatibility checks below
 % still compare all six historical HC labels to verify identical updates.
 % Requires MATLAB, but no external solver. Not a performance benchmark.
 if nargin<1, include_dispatch=true; end
@@ -8,22 +8,32 @@ r4_setup();
 ids=r4_method_ids(); specs=r4_method_specs(ids,'BF');
 assert(numel(ids)==23 && numel(unique({specs.canonical_id}))==23);
 assert(nnz([specs.is_halpern])==19 && nnz(strcmp({specs.family},'HC'))==1);
-assert(numel(unique({specs.trajectory_id}))==23 && any(strcmp(ids,'HC-BF')));
+assert(numel(unique({specs.trajectory_id}))==23 && any(strcmp(ids,'HC-N-BF')));
+assert(isequal({specs.id},ids) && isequal({specs.display_id},ids), ...
+    'Default execution and display IDs must both spell out N/E/R.');
+normal=[specs.is_halpern] & strcmp({specs.modification},'N');
+assert(all(contains(ids(normal),'-N-')),'A default N ID omitted its modification.');
 families={'HC','HA','HFA','HFB'}; histories={'BF','AF'};
 modifications={'N','E','R'};
 for k=1:numel(families)
     for h=1:2
-        id=[families{k},'-',histories{h}];
+        id=[families{k},'-N-',histories{h}];
+        legacy_id=[families{k},'-',histories{h}];
         p=r4_method_spec(id,histories{3-h});
         assert(strcmp(p.family,families{k}) && strcmp(p.history,histories{h}));
-        assert(strcmp(p.id,id) && strcmp(p.canonical_id,id) && ~p.legacy_alias);
+        assert(strcmp(p.id,id) && strcmp(p.display_id,id) && ...
+            strcmp(p.canonical_id,legacy_id) && ~p.legacy_alias);
+        implicit=r4_method_spec(legacy_id,histories{3-h});
+        assert(strcmp(implicit.id,legacy_id) && strcmp(implicit.canonical_id,legacy_id) && ...
+            strcmp(implicit.display_id,id),'A legacy N alias lost its explicit display label.');
         old=r4_method_spec(families{k},histories{h});
-        assert(old.legacy_alias && strcmp(old.id,families{k}) && strcmp(old.canonical_id,id));
+        assert(old.legacy_alias && strcmp(old.id,families{k}) && ...
+            strcmp(old.canonical_id,legacy_id) && strcmp(old.display_id,id));
     end
 end
 expect_error(@()r4_method_spec('HFB-XX'),'R4:UnknownMethod');
 expect_error(@()r4_method_spec('GN-AF'),'R4:UnknownMethod');
-expect_error(@()r4_method_specs({'HFB','HFB-BF'},'BF'),'R4:DuplicateMethod');
+expect_error(@()r4_method_specs({'HFB','HFB-N-BF'},'BF'),'R4:DuplicateMethod');
 report=struct('method_ids',{ids},'parser_passed',true,'dispatch_checked',false);
 report.modifications=r4_check_modifications();
 if ~include_dispatch, return; end
@@ -36,9 +46,9 @@ cfg=r4_config('smoke'); cfg.max_iters=5; cfg.max_time=Inf;
 cfg.inner_iters=3; cfg.check_interval=2; cfg.trace_objective=true;
 cfg.stop_tolerance=0; cfg.store_trace_factors=true;
 bad=cfg; bad.halpern_safeguard=2;
-expect_error(@()r4_run_block(problem,U0,bad,'HFB-BF'),'R4:SafeguardFlag');
+expect_error(@()r4_run_block(problem,U0,bad,'HFB-N-BF'),'R4:SafeguardFlag');
 cfg.halpern_safeguard=false;
-expect_error(@()r4_paired_ablation(Y,U0,cfg,'HFB-BF'),'R4:PairedSafeguardRequired');
+expect_error(@()r4_paired_ablation(Y,U0,cfg,'HFB-N-BF'),'R4:PairedSafeguardRequired');
 for guarded=[false,true]
     cfg.halpern_safeguard=guarded;
     hc_trace=[]; hc_count=0;
@@ -46,7 +56,7 @@ for guarded=[false,true]
       for m=1:numel(modifications)
       for h=1:2
         spec=r4_method_spec([families{k},'-',modifications{m},'-',histories{h}]);
-        id=spec.canonical_id;
+        id=spec.display_id;
         cfg.history=histories{3-h}; % explicit ID must beat this conflicting fallback
         actual=r4_run_block(problem,U0,cfg,id);
         opt=struct('U',U0{1},'V',U0{2},'W',U0{3},'xi',problem.xi, ...

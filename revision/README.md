@@ -16,7 +16,7 @@ run('revision/round2/rr2_stage1_tau.m');
 
 requirements.m collects project and external-package paths in one place, detects existing packages and the compiled MEX, and reuses an existing lbfgsb_wrapper. If paths are missing, follow its instructions and edit the two root settings; no manual addpath list is needed for the normal workflow. Manual path setup remains available in the Chinese workflow. Optional small numerical checks can be run with r4_preflight(true) before the formal batch.
 
-The default output is revision/results/reviewer4_kkt_ner_23_10x10. This is a new protocol: do not overwrite old manifests or bypass source-signature checks. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
+The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN. Running old processes do not automatically adopt the new names; an existing batch can continue with its original code and directory. Keep old results unchanged and use this new directory for an updated explicit-N batch. Do not edit an existing manifest or source_signature to force a resume; this change does not include result migration. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
 
 ## Common objective and stopping rule
 
@@ -44,11 +44,11 @@ Every main-study class now has a common ceiling of 1000 outer iterations. The ex
 
 ## The N/E/R rule and 23 configuration IDs
 
-r4_method_ids() returns 23 configurations: four baselines, one HC representative (HC-BF), and HA/HFA/HFB x N/E/R x BF/AF. Each of the three dynamic families contributes six configurations. N retains its existing spelling, such as HFA-BF.
+r4_method_ids() returns 23 configurations: four baselines, one HC representative (HC-N-BF), and HA/HFA/HFB x N/E/R x BF/AF. Each of the three dynamic families contributes six configurations. Every Halpern configuration spells out N/E/R, including N in names such as HFA-N-BF. Omitted-N spellings remain legacy aliases for compatible input and historical records.
 
 ~~~matlab
 % Examples:
-'HFA-BF'       % N, BF (legacy explicit ID remains valid)
+'HFA-N-BF'     % N, BF
 'HFA-E-BF'     % E, BF
 'HFB-R-AF'     % R, AF
 ~~~
@@ -64,7 +64,7 @@ A zero denominator gives zero. N/E/R use W_k, W_k+gamma*s_k and W_k-gamma*s_k as
 
 BF uses the preceding operator output and the unprojected adjusted reference. AF uses the preceding actual iterate and the projected adjusted reference. When reference selection changes after a restart, history must correspond to the actually selected point.
 
-HC's lambda=1/(k+2) is independent of all these references. Stage 1 runs only HC-BF as the single HC representative; it does not run the other five equivalent HC labels. Their legacy IDs remain accepted for loading or explicitly reproducing older runs, but they are excluded from the default list. New E/R results require new runs; old zero-gamma results cannot be relabelled.
+HC's lambda=1/(k+2) is independent of all these references. Stage 1 runs only HC-N-BF as the single HC representative; it does not run the other five equivalent HC labels. Their legacy IDs remain accepted for loading or explicitly reproducing older runs, but they are excluded from the default list. New E/R results require new runs; old zero-gamma results cannot be relabelled.
 
 Results and manifests store modification, gamma_rule=previous_correction_budget_v1 for Halpern, and method specifications. Baselines have gamma_rule=not_applicable.
 
