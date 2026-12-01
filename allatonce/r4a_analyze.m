@@ -1,0 +1,328 @@
+function report = r4a_analyze(outdir)
+%R4A_ANALYZE Paired base-versus-H comparisons without choosing a best variant.
+% Timing targets use ONLINE accepted points within the common time budget.
+% Raw data fit is unregularized; KKT and solver acceptance use F_xi.
+r4a_setup();
+M=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=M.cfg;
+methods=cfg.methods;
+files=dir(fullfile(outdir,'runs','*.mat'));
+files=files(~contains({files.name},'.partial.'));
+assert(~isempty(files),'No completed solver files in %s.',outdir);
+rows=repmat(row_template(),numel(files),1);
+runs=cell(numel(files),1);
+fprintf('[all-at-once analysis] Reading %d compact result files.\n',numel(files));
+clock=tic;
+for k=1:numel(files)
+    loaded=load(fullfile(files(k).folder,files(k).name),'result'); r=loaded.result;
+    spec=r4a_method_spec(r.method);
+    assert(any(strcmp(methods,spec.id)) && strcmp(spec.base_method,r.base_method), ...
+        'Saved method is inconsistent with the manifest.');
+    assert(isfield(r,'stopping') && strcmp(r.stopping.rule,cfg.stopping_rule) && ...
+        r.stopping.tolerance==cfg.stop_tolerance,'Saved stopping rule differs from the manifest.');
+    assert(all(isfield(r.trace,{'t','iter','fit','F','kkt_rel','is_accepted'})), ...
+        'A timed accepted-point scalar trace is required.');
+    t=r.trace.t(:); fit=r.trace.fit(:); values=r.trace.kkt_rel(:);
+    valid=eligible(r.trace,cfg.max_time);
+    assert(numel(t)==numel(fit) && numel(t)==numel(values),'Trace lengths differ.');
+    row=row_template();
+    row.problem=r.problem_id; row.dataset=r.dataset; row.start=r.start;
+    row.method=spec.id; row.base_method=spec.base_method;
+    row.halpern_method=spec.halpern_method; row.status=r.status;
+    row.runtime=r.runtime; row.budget_overrun=max(0,r.runtime-cfg.max_time);
+    [row.time_to_kkt,hit]=r4_time_to_kkt(r,cfg.kkt_target,cfg.max_time);
+    row.kkt_success=isfinite(row.time_to_kkt);
+    if ~isempty(hit), row.iterations_to_kkt=r.trace.iter(hit); end
+    finite_fit=valid & isfinite(fit) & fit>=0;
+    last=find(valid,1,'last'); best=find(finite_fit);
+    if ~isempty(last)
+        row.last_record_time=t(last);
+        row.f_data_last_within_budget=fit(last);
+        row.F_xi_last_within_budget=r.trace.F(last);
+        row.kkt_last_within_budget=values(last);
+        row.iterations_within_budget=r.trace.iter(last);
+        if isfinite(fit(last)) && fit(last)>=0
+            row.relative_residual_within_budget=sqrt(2*fit(last)/max(r.normY2,realmin));
+        end
+    end
+    row.noiseless_fit_success_in_budget=all(cfg.cases.noise_levels==0) && ...
+        isfinite(row.relative_residual_within_budget) && ...
+        row.relative_residual_within_budget<=cfg.recovery_threshold;
+    if ~isempty(best), row.f_data_best_within_budget=min(fit(best)); end
+    row.f_data_terminal=r.metrics.fit; row.F_xi_terminal=r.metrics.objective;
+    row.kkt_terminal=r.metrics.kkt_rel;
+    row.relative_residual_terminal=r.metrics.relerr;
+    row.terminal_finite=r.metrics.finite; row.terminal_feasible=r.metrics.nonnegative;
+    row.factor_direction_error=r.factor_recovery.direction_error;
+    row.factor_weight_error=r.factor_recovery.weight_error;
+    row.objective_evaluations=number(r,'work','function_evaluations');
+    row.gradient_evaluations=number(r,'work','gradient_evaluations');
+    row.mttkrp=number(r,'work','mttkrp');
+    row.halpern_calls=number(r,'work','halpern_calls');
+    row.coefficient_fallbacks=number(r,'work','coefficient_fallbacks');
+    rows(k)=row;
+    runs{k}=struct('problem_id',r.problem_id,'method',spec.id,'trace', ...
+        struct('t',t,'iter',r.trace.iter(:),'fit',fit,'kkt_rel',values, ...
+        'is_accepted',r.trace.is_accepted(:)));
+    clear r loaded;
+    if k==numel(files) || mod(k,100)==0
+        fprintf('[all-at-once analysis] Read %d/%d (%.1f s).\n',k,numel(files),toc(clock));
+    end
+end
+quality=struct2table(rows);
+writetable(quality,fullfile(outdir,'quality_by_run.csv'));
+ids=unique(quality.problem);
+complete=false(size(ids));
+for p=1:numel(ids)
+    selected=strcmp(quality.problem,ids{p}); found=quality.method(selected);
+    assert(numel(unique(found))==numel(found),'Duplicate results for %s.',ids{p});
+    complete(p)=numel(found)==numel(methods) && all(ismember(methods,found));
+end
+coverage=struct('expected_pairs',cfg.datasets*cfg.starts, ...
+    'complete_pairs',sum(complete),'incomplete_started_pairs',sum(~complete), ...
+    'not_started_pairs',cfg.datasets*cfg.starts-numel(ids));
+save(fullfile(outdir,'analysis_coverage.mat'),'coverage','-v7');
+if sum(complete)<coverage.expected_pairs
+    warning('R4A:Incomplete','Preliminary analysis: %d/%d complete paired starts. Missing runs are not failures.', ...
+        sum(complete),coverage.expected_pairs);
+end
+ids=ids(complete);
+if isempty(ids)
+    report=struct('quality',quality,'coverage',coverage);
+    fprintf('No complete paired group yet; raw quality_by_run.csv was saved.\n');
+    return;
+end
+selected=ismember(quality.problem,ids);
+quality=quality(selected,:); runs=runs(selected);
+n=numel(ids); m=numel(methods);
+kkt_times=Inf(n,m); gap_times=Inf(n,m);
+targets=NaN(n,1); initial=NaN(n,1); best=NaN(n,1);
+for p=1:n
+    available=find(strcmp(quality.problem,ids{p}));
+    f0=NaN(numel(available),1); observed=[];
+    for j=1:numel(available)
+        index=available(j); trace=runs{index}.trace;
+        s=find(strcmp(methods,quality.method{index}),1);
+        kkt_times(p,s)=quality.time_to_kkt(index);
+        f0(j)=trace.fit(1);
+        valid=eligible(trace,cfg.max_time) & isfinite(trace.fit) & trace.fit>=0;
+        observed=[observed;trace.fit(valid)]; %#ok<AGROW>
+    end
+    assert(all(isfinite(f0)) && max(f0)-min(f0)<=1e-9*max(1,abs(f0(1))), ...
+        'Initial objective values differ among paired methods in %s.',ids{p});
+    initial(p)=f0(1);
+    if isempty(observed), continue; end
+    best(p)=min(observed);
+    progress=initial(p)-best(p);
+    if progress<=100*eps*max([1,abs(initial(p)),abs(best(p))]), continue; end
+    targets(p)=best(p)+cfg.gap_fraction*max(progress,1e-14);
+    for index=reshape(available,1,[])
+        trace=runs{index}.trace; s=find(strcmp(methods,quality.method{index}),1);
+        valid=eligible(trace,cfg.max_time);
+        hit=find(valid & isfinite(trace.fit) & trace.fit>=0 & trace.fit<=targets(p),1);
+        if ~isempty(hit), gap_times(p,s)=trace.t(hit); end
+    end
+end
+timing_table(kkt_times,ids,methods,fullfile(outdir,'time_to_kkt_target.csv'));
+timing_table(gap_times,ids,methods,fullfile(outdir,'time_to_objective_gap_target.csv'));
+gap_reference=table(ids,initial,best,targets,'VariableNames', ...
+    {'problem','initial_f_data','best_observed_f_data','target_f_data'});
+writetable(gap_reference,fullfile(outdir,'objective_gap_reference.csv'));
+paired=paired_table(quality,methods);
+writetable(paired,fullfile(outdir,'paired_acceleration_summary.csv'));
+aggregate=aggregate_table(quality,methods);
+writetable(aggregate,fullfile(outdir,'quality_summary.csv'));
+case_label=sprintf('%dx%dx%d, rank %d, c=%.2f', ...
+    cfg.cases.dims,cfg.cases.rank,cfg.cases.collinearity);
+for base={'GN','L-BFGS-B'}
+    isbase=false(1,m);
+    for k=1:m
+        spec=r4a_method_spec(methods{k}); isbase(k)=strcmp(spec.base_method,base{1});
+    end
+    if ~any(isbase), continue; end
+    key=regexprep(base{1},'[^a-zA-Z0-9]','_');
+    export_profile(outdir,[key,'_kkt_profile'],ids,methods(isbase),kkt_times(:,isbase), ...
+        sprintf('%s: %s; KKT <= %.0e; %d pairs',base{1},case_label,cfg.kkt_target,n), ...
+        'Fraction reaching the common regularized KKT tolerance');
+    export_profile(outdir,[key,'_objective_gap_profile'],ids,methods(isbase),gap_times(:,isbase), ...
+        sprintf('%s: %s; gap fraction %.0e; %d pairs',base{1},case_label,cfg.gap_fraction,n), ...
+        'Fraction reaching the best-observed data-fit gap target');
+    plot_quality(quality,methods(isbase),base{1},outdir,key,case_label);
+end
+policy=struct('target','First online actual accepted-point hit within the shared time budget.', ...
+    'gap_reference','Best unregularized fit observed across all configured methods in this paired start; not a certified optimum.', ...
+    'final_quality','Last recorded accepted point within the budget; terminal offline diagnostics are separately named.', ...
+    'speedup','Base time / accelerated time, summarized only when both hit KKT; separate success/failure counts use all paired starts.', ...
+    'selection','No variant is selected automatically; no new median experiment is run.');
+report=struct('quality',quality,'paired',paired,'summary',aggregate, ...
+    'coverage',coverage,'policy',policy);
+save(fullfile(outdir,'allatonce_analysis.mat'),'report','gap_reference','-v7');
+fprintf('Saved per-engine profiles, endpoint distributions, and paired_acceleration_summary.csv.\n');
+end
+
+function row=row_template()
+row=struct('problem','','dataset',NaN,'start',NaN,'method','','base_method','', ...
+    'halpern_method','','status','','runtime',NaN,'budget_overrun',NaN, ...
+    'time_to_kkt',Inf,'kkt_success',false,'iterations_to_kkt',NaN, ...
+    'last_record_time',NaN,'iterations_within_budget',NaN, ...
+    'f_data_last_within_budget',NaN,'f_data_best_within_budget',NaN, ...
+    'F_xi_last_within_budget',NaN,'kkt_last_within_budget',NaN, ...
+    'relative_residual_within_budget',NaN,'noiseless_fit_success_in_budget',false, ...
+    'f_data_terminal',NaN, ...
+    'F_xi_terminal',NaN,'kkt_terminal',NaN,'relative_residual_terminal',NaN, ...
+    'terminal_finite',false,'terminal_feasible',false, ...
+    'factor_direction_error',NaN,'factor_weight_error',NaN, ...
+    'objective_evaluations',NaN,'gradient_evaluations',NaN,'mttkrp',NaN, ...
+    'halpern_calls',NaN,'coefficient_fallbacks',NaN);
+end
+
+function valid=eligible(trace,budget)
+t=trace.t(:);
+valid=logical(trace.is_accepted(:)) & isfinite(t) & t>=0 & t<=budget;
+end
+
+function value=number(r,container,field)
+value=NaN;
+if isfield(r,container) && isfield(r.(container),field)
+    candidate=r.(container).(field);
+    if isnumeric(candidate) && isscalar(candidate), value=candidate; end
+end
+end
+
+function result=paired_table(quality,methods)
+rows=struct([]);
+for k=1:numel(methods)
+    spec=r4a_method_spec(methods{k});
+    if ~spec.is_halpern, continue; end
+    accelerated=quality(strcmp(quality.method,spec.id),:);
+    base=quality(strcmp(quality.method,spec.base_method),:);
+    [same,a,b]=intersect(accelerated.problem,base.problem,'stable');
+    accelerated=accelerated(a,:); base=base(b,:);
+    success_a=accelerated.kkt_success; success_b=base.kkt_success;
+    both=success_a & success_b;
+    ratios=base.time_to_kkt(both)./accelerated.time_to_kkt(both);
+    ratios(base.time_to_kkt(both)==0 & accelerated.time_to_kkt(both)==0)=1;
+    finite=isfinite(ratios) & ratios>0;
+    q=quantiles(ratios(finite));
+    row=struct('method',spec.id,'base_method',spec.base_method,'pairs',numel(same), ...
+        'accelerated_kkt_success',sum(success_a),'base_kkt_success',sum(success_b), ...
+        'both_success',sum(both),'accelerated_only_success',sum(success_a & ~success_b), ...
+        'base_only_success',sum(~success_a & success_b),'neither_success',sum(~success_a & ~success_b), ...
+        'finite_speedup_pairs',sum(finite),'speedup_q25',q(1), ...
+        'speedup_median',q(2),'speedup_q75',q(3), ...
+        'accelerated_faster_both_success',sum(ratios>1), ...
+        'accelerated_slower_both_success',sum(ratios<1), ...
+        'f_data_difference_median',NaN,'lower_f_data_pairs',0,'finite_f_data_pairs',0);
+    delta=accelerated.f_data_last_within_budget-base.f_data_last_within_budget;
+    finite=isfinite(delta);
+    q=quantiles(delta(finite)); row.f_data_difference_median=q(2);
+    row.lower_f_data_pairs=sum(delta(finite)<0); row.finite_f_data_pairs=sum(finite);
+    if isempty(rows), rows=row; else, rows(end+1,1)=row; end %#ok<AGROW>
+end
+if isempty(rows)
+    result=table(cell(0,1),cell(0,1),zeros(0,1), ...
+        'VariableNames',{'method','base_method','pairs'});
+else
+    result=struct2table(rows);
+end
+end
+
+function result=aggregate_table(quality,methods)
+rows=struct([]);
+for k=1:numel(methods)
+    selected=quality(strcmp(quality.method,methods{k}),:);
+    qf=quantiles(selected.f_data_last_within_budget);
+    qk=quantiles(selected.kkt_last_within_budget);
+    qt=quantiles(selected.time_to_kkt(selected.kkt_success));
+    row=struct('method',methods{k},'pairs',height(selected), ...
+        'kkt_success_count',sum(selected.kkt_success), ...
+        'kkt_success_fraction',mean(selected.kkt_success), ...
+        'noiseless_fit_success_count',sum(selected.noiseless_fit_success_in_budget), ...
+        'noiseless_fit_success_fraction',mean(selected.noiseless_fit_success_in_budget), ...
+        'time_to_kkt_success_q25',qt(1),'time_to_kkt_success_median',qt(2), ...
+        'time_to_kkt_success_q75',qt(3), ...
+        'f_data_last_q25',qf(1),'f_data_last_median',qf(2),'f_data_last_q75',qf(3), ...
+        'kkt_last_q25',qk(1),'kkt_last_median',qk(2),'kkt_last_q75',qk(3));
+    if isempty(rows), rows=row; else, rows(end+1,1)=row; end %#ok<AGROW>
+end
+result=struct2table(rows);
+end
+
+function q=quantiles(values)
+values=sort(values(isfinite(values))); q=NaN(1,3);
+if isempty(values), return; end
+for k=1:3
+    location=1+(numel(values)-1)*[0.25,0.5,0.75];
+    lo=floor(location(k)); hi=ceil(location(k));
+    q(k)=values(lo)+(location(k)-lo)*(values(hi)-values(lo));
+end
+end
+
+function timing_table(costs,ids,methods,filename)
+names=matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(methods));
+tab=array2table(costs,'VariableNames',names);
+tab=addvars(tab,ids,'Before',1,'NewVariableNames','problem');
+writetable(tab,filename);
+end
+
+function export_profile(outdir,name,ids,methods,costs,heading,ylabel_text)
+[tau,rho,ratios]=r4_performance_profile(costs);
+success_fraction=mean(isfinite(costs),1);
+policy=['All-failed problems remain in the denominator. Display ends at tau=100; ', ...
+    'success_fraction counts all finite hits, including ratios beyond the plotted range.'];
+save(fullfile(outdir,[name,'.mat']),'tau','rho','ratios','ids','methods', ...
+    'costs','success_fraction','policy','-v7');
+fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,24,20]);
+guard=onCleanup(@()close(fig)); %#ok<NASGU>
+ax=axes(fig); hold(ax,'on');
+for k=1:numel(methods)
+    style=method_style(methods{k});
+    stairs(ax,tau,rho(:,k),'Color',style.color,'LineStyle',style.line_style, ...
+        'LineWidth',1.5,'DisplayName',methods{k});
+end
+set(ax,'XScale','log','FontSize',10); xlim(ax,[1,100]); ylim(ax,[0,1.02]);
+grid(ax,'on'); xlabel(ax,'Time ratio \tau'); ylabel(ax,ylabel_text);
+title(ax,heading,'Interpreter','none');
+legend(ax,'show','Location','southoutside','NumColumns',3,'FontSize',9,'Interpreter','none');
+exportgraphics(fig,fullfile(outdir,[name,'.pdf']),'ContentType','vector');
+end
+
+function plot_quality(quality,methods,base,outdir,key,case_label)
+fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,30,21]);
+guard=onCleanup(@()close(fig)); %#ok<NASGU>
+layout=tiledlayout(fig,1,2,'TileSpacing','compact','Padding','compact');
+fields={'f_data_last_within_budget','kkt_last_within_budget'};
+labels={'Unregularized data fit at last in-budget point','Regularized KKT at last in-budget point'};
+for panel=1:2
+    ax=nexttile(layout); hold(ax,'on');
+    pool=quality.(fields{panel}); positive=pool(isfinite(pool) & pool>0);
+    floorvalue=realmin;
+    if ~isempty(positive), floorvalue=max(realmin,min(positive)/10); end
+    for k=1:numel(methods)
+        values=quality.(fields{panel})(strcmp(quality.method,methods{k}));
+        values=values(isfinite(values) & values>=0); q=quantiles(values);
+        style=method_style(methods{k});
+        if ~isempty(values)
+            jitter=linspace(-0.15,0.15,numel(values));
+            scatter(ax,max(values,floorvalue),k+jitter(:),9,style.color,'filled', ...
+                'MarkerFaceAlpha',0.25,'HandleVisibility','off');
+            plot(ax,max(q([1,3]),floorvalue),[k,k],'-','Color',style.color,'LineWidth',3);
+            plot(ax,max(q(2),floorvalue),k,'ko','MarkerSize',4,'MarkerFaceColor','w');
+        end
+    end
+    set(ax,'XScale','log','YDir','reverse','YTick',1:numel(methods), ...
+        'YTickLabel',methods,'TickLabelInterpreter','none','FontSize',9);
+    ylim(ax,[0.5,numel(methods)+0.5]); grid(ax,'on'); xlabel(ax,labels{panel});
+    title(ax,'Points: individual runs; bar: IQR; circle: median');
+end
+title(layout,[base,': ',case_label,'; endpoint distributions'],'Interpreter','none');
+exportgraphics(fig,fullfile(outdir,[key,'_endpoint_distributions.pdf']),'ContentType','vector');
+end
+
+function style=method_style(id)
+spec=r4a_method_spec(id);
+if spec.is_halpern
+    style=r4_method_style(spec.halpern_method);
+else
+    style=struct('color',[0,0,0],'line_style','-');
+end
+end

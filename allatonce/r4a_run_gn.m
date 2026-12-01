@@ -1,0 +1,260 @@
+function result = r4a_run_gn(problem,U0,opts,spec)
+%R4A_RUN_GN Persistent all-at-once Tensorlab GN with a Halpern commit hook.
+% T is ONE native accepted GN proposal for the entire factor tuple. Native
+% trust-region trials are never treated as outer Halpern iterations. The
+% native loop/radius persist; every actual outer point gets a fresh or
+% exactly reused regularized gradient and the common projected-KKT test.
+opts=r4a_options(opts);
+assert(strcmp(spec.base_method,'GN'),'R4A:GNMethod','Expected a GN method spec.');
+r4_dependencies({'GN'},true);
+x0=r4_validate_start(U0,problem);
+incoming_path=path;
+path_guard=onCleanup(@()path(incoming_path)); %#ok<NASGU>
+tensorlab_root=fileparts(which('nlsb_gndl'));
+addpath(genpath(tensorlab_root),'-begin');
+for name={'nlsb_gndl','cpdgen','mtkrprod','mpcg'}
+    assert(strcmp(fileparts(which(name{1})),tensorlab_root), ...
+        'R4A:MixedTensorlab','All GN kernels must come from the same Tensorlab installation.');
+end
+% Preparation is outside solver timing, just like loading a compiled MEX.
+build=r4a_build_gn(tensorlab_root);
+engine=str2func(build.entry_point);
+timer=tic;
+trace=struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[], ...
+    'is_accepted',false(0,1));
+if opts.store_trace_factors, trace.x=zeros(numel(x0),0); end
+work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
+    'reconstructions',0,'hessian_vector_products',0, ...
+    'preconditioner_applications',0,'iterations',0,'kkt_checks',0, ...
+    'gradient_cache_hits',0,'halpern_calls',0,'coefficient_fallbacks',0, ...
+    'acceleration_accepted',0,'acceleration_rejected',0);
+history=struct('lambda',[],'gamma',[],'native_iteration',[],'coefficient_fallback',false(0,1), ...
+    'halpern_accepted',false(0,1),'base_F',[],'candidate_F',[], ...
+    'actual_F',[],'base_step_norm',[],'correction_norm',[]);
+last_x=x0; previous_base=x0; accepted=0; stop_reason='';
+native_output=struct; native_status='not_called';
+eval_x=[]; eval_F=NaN; eval_fit=NaN; eval_residual=[];
+linearization_x=[]; linearization_grams={};
+preconditioner=cell(1,problem.order); shift_max=0;
+[last_F,last_g,aux]=r4_objective(x0,problem);
+last_fit=aux.fit;
+work.objective_evals=1; work.gradient_evals=1;
+work.mttkrp_calls=aux.mttkrp_count; work.reconstructions=aux.reconstructions;
+[initial_stop,stopping]=ntcpf_kkt_test(x0,last_g,opts.stop_tolerance);
+work.kkt_checks=1;
+append_trace();
+native_options=struct('MaxIter',opts.max_iters,'TolFun',0,'TolX',0, ...
+    'TolAbs',0,'Display',0,'CGMaxIter',opts.cg_max_iters,'CGTol',opts.cg_tol, ...
+    'PlaneSearch',false,'JHasFullRank',false);
+if isfield(opts,'gn_delta'), native_options.Delta=opts.gn_delta; end
+if initial_stop
+    stop_reason='stopping_tolerance';
+elseif toc(timer)>=opts.max_time
+    stop_reason='time_limit';
+else
+    callbacks=struct('JHF',@gradient,'JHJx',@hessian_product,'M',@apply_preconditioner, ...
+        'R4AcceptedStep',@accepted_step);
+    lower=cellfun(@(A)zeros(size(A)),U0,'UniformOutput',false);
+    upper=cellfun(@(A)inf(size(A)),U0,'UniformOutput',false);
+    try
+        [returned_U,native_output]=engine(@objective,callbacks,lower,upper,U0,native_options);
+        native_status='native_return';
+        assert(isequal(r4_pack(real_factors(returned_U)),last_x), ...
+            'R4A:GNUnobservedReturn','Native GN returned a point outside the accepted-step hook.');
+        if isempty(stop_reason)
+            if toc(timer)>=opts.max_time
+                stop_reason='time_limit';
+            elseif isfield(native_output,'info') && native_output.info==3
+                stop_reason='iteration_limit';
+            else
+                stop_reason='native_stagnation';
+            end
+        end
+    catch exception
+        if strcmp(exception.identifier,'R4A:ControlledStop') && ~isempty(stop_reason)
+            native_status=['adapter_',stop_reason];
+        elseif any(strcmp(exception.identifier, ...
+                {'R4A:NonfiniteObjective','R4A:NonfiniteGradient','R4A:NonfiniteFactors','R4A:NonfiniteTransform'}))
+            stop_reason='numerical_failure'; native_status=exception.identifier;
+        else
+            rethrow(exception);
+        end
+    end
+end
+append_trace(); runtime=toc(timer); trace.t(end)=runtime;
+factors=r4_unpack(last_x,problem);
+validation_clock=tic; metrics=r4_metrics(factors,problem); validation_time=toc(validation_clock);
+work.iterations=accepted;
+work.function_evaluations=work.objective_evals;
+work.gradient_evaluations=work.gradient_evals;
+work.mttkrp=work.mttkrp_calls;
+details=struct('engine','Tensorlab nlsb_gndl with whole-variable accepted-step hook', ...
+    'entry_point',build.entry_point,'build',build,'options',opts, ...
+    'native_options',native_options,'native_output',native_output, ...
+    'native_status',native_status,'xi',problem.xi,'method_spec',spec, ...
+    'accepted_outer_events_observed',accepted,'preconditioner_shift_max',shift_max, ...
+    'state_policy',build.state_policy, ...
+    'stopping_rule','projected_kkt_relative_v1','stop_tolerance',opts.stop_tolerance, ...
+    'stopping',stopping,'validation_time',validation_time, ...
+    'trace_iteration_definition','One accepted native whole-variable proposal followed by the selected Halpern correction.', ...
+    'native_stop_policy','Native TolFun=TolX=TolAbs=0; exact native stagnation is reported separately from common-KKT convergence.', ...
+    'kkt_policy','Test every actual final outer point after Halpern, including the initial point; never a rejected trust-region trial.', ...
+    'time_limit_policy','All native trials, Halpern arithmetic, candidate objectives, gradients, KKT monitoring and trace storage are timed.', ...
+    'validation_policy','Untimed final independent metrics do not change timed trace or stopping status.', ...
+    'history',history,'acceptance_mode',opts.acceptance, ...
+    'halpern_safeguard',false, ...
+    'theory_scope',['Exploratory whole-variable extension. Native trust-region acceptance ', ...
+    'applies to the base proposal; it is not asserted for the unchecked Halpern point. ', ...
+    'The paper blockwise safeguarded theorem is not automatically transferred.']);
+details.lambda=history.lambda; details.gamma=history.gamma;
+details.trace_storage=struct('enabled',opts.store_trace_factors,'overhead_in_runtime',true);
+result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metrics, ...
+    'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
+    'work',work,'details',details,'stopping',stopping,'method_spec',spec, ...
+    'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',opts.acceptance);
+
+    function F=objective(U)
+        check_time(); U=real_factors(U); x=r4_pack(U);
+        residual=reshape(cpdgen(U),problem.dims)-problem.Y;
+        fit=0.5*sum(residual(:).^2);
+        F=fit+0.5*problem.xi*sum(x.^2);
+        work.objective_evals=work.objective_evals+1;
+        work.reconstructions=work.reconstructions+1;
+        if ~isfinite(F), error('R4A:NonfiniteObjective','GN evaluated a nonfinite objective.'); end
+        eval_x=x; eval_F=F; eval_fit=fit; eval_residual=residual;
+        check_time();
+    end
+
+    function g=gradient(U)
+        U=real_factors(U); x=r4_pack(U);
+        assert(isequal(x,last_x),'R4A:GNGradientState', ...
+            'Native JHF must request the actual committed outer iterate.');
+        g=last_g; work.gradient_cache_hits=work.gradient_cache_hits+1;
+        refresh_linearization(U,x); check_time();
+    end
+
+    function g=residual_gradient(U)
+        G=cell(1,problem.order);
+        for n=1:problem.order
+            G{n}=full(mtkrprod(eval_residual,U,n))+problem.xi*U{n};
+        end
+        g=r4_pack(G); work.gradient_evals=work.gradient_evals+1;
+        work.mttkrp_calls=work.mttkrp_calls+problem.order;
+        if any(~isfinite(g)), error('R4A:NonfiniteGradient','GN evaluated a nonfinite gradient.'); end
+    end
+
+    function [actual_U,actual_F,changed]=accepted_step(old_U,base_U,base_F,native_k)
+        check_time(); old_x=r4_pack(real_factors(old_U));
+        base_U=real_factors(base_U); base=r4_pack(base_U);
+        assert(isequal(old_x,last_x),'R4A:GNHookState', ...
+            'GN hook order does not match the persistent outer state.');
+        k=accepted+1;
+        if ~isequal(base,eval_x), objective(base_U); end
+        assert(abs(eval_F-base_F)<=32*eps*max(1,abs(base_F)), ...
+            'R4A:GNObjectiveCache','The accepted base objective cache is inconsistent.');
+        if spec.is_halpern
+            [actual_x,coefficient]=r4a_transform(k,x0,last_x,base,previous_base,spec);
+        else
+            actual_x=base;
+            coefficient=struct('beta',0,'gamma',0,'fallback',false);
+        end
+        candidate_F=base_F;
+        halpern_accepted=spec.is_halpern;
+        if spec.is_halpern
+            work.halpern_calls=work.halpern_calls+1;
+            if coefficient.fallback, work.coefficient_fallbacks=work.coefficient_fallbacks+1; end
+        end
+        changed=~isequal(actual_x,base);
+        actual_U=r4_unpack(actual_x,problem);
+        if changed
+            candidate_F=objective(actual_U);
+        end
+        if halpern_accepted, work.acceleration_accepted=work.acceleration_accepted+1; end
+        if isequal(actual_x,last_x)
+            g=last_g; work.gradient_cache_hits=work.gradient_cache_hits+1;
+        else
+            g=residual_gradient(actual_U);
+        end
+        [common_stop,next_stopping]=ntcpf_kkt_test(actual_x,g,opts.stop_tolerance);
+        work.kkt_checks=work.kkt_checks+1;
+        history.lambda(end+1,1)=coefficient.beta;
+        history.gamma(end+1,1)=coefficient.gamma;
+        history.native_iteration(end+1,1)=native_k;
+        history.coefficient_fallback(end+1,1)=coefficient.fallback;
+        history.halpern_accepted(end+1,1)=halpern_accepted;
+        history.base_F(end+1,1)=base_F;
+        history.candidate_F(end+1,1)=candidate_F;
+        history.actual_F(end+1,1)=eval_F;
+        history.base_step_norm(end+1,1)=norm(base-last_x);
+        history.correction_norm(end+1,1)=norm(actual_x-base);
+        previous_base=base; last_x=actual_x; last_F=eval_F;
+        last_fit=eval_fit; last_g=g; stopping=next_stopping;
+        accepted=accepted+1; actual_F=last_F;
+        if opts.trace, append_trace(); end
+        if common_stop
+            stop_reason='stopping_tolerance';
+            error('R4A:ControlledStop','Common projected-KKT target reached.');
+        end
+        check_time();
+    end
+
+    function y=hessian_product(U,v)
+        check_time(); U=real_factors(U); refresh_linearization(U,r4_pack(U));
+        y=r4_gn_product(U,v,problem.xi,linearization_grams);
+        work.hessian_vector_products=work.hessian_vector_products+1; check_time();
+    end
+
+    function refresh_linearization(U,x)
+        if isequal(x,linearization_x), return; end
+        grams=cellfun(@(A)A.'*A,U,'UniformOutput',false);
+        for n=1:problem.order
+            H=ones(problem.rank);
+            for m=[1:n-1,n+1:problem.order], H=H.*grams{m}; end
+            H=0.5*(H+H.')+problem.xi*eye(problem.rank);
+            [L,flag]=chol(H,'lower'); shift=0;
+            if flag
+                shift=64*eps*max(1,norm(H,'fro'));
+                for attempt=1:8
+                    [L,flag]=chol(H+shift*eye(problem.rank),'lower');
+                    if ~flag, break; end
+                    shift=10*shift;
+                end
+            end
+            assert(~flag,'R4A:GNPreconditioner','Could not construct an SPD CP preconditioner.');
+            preconditioner{n}=L; shift_max=max(shift_max,shift);
+        end
+        linearization_x=x; linearization_grams=grams;
+    end
+
+    function y=apply_preconditioner(U,v)
+        check_time(); U=real_factors(U); refresh_linearization(U,r4_pack(U));
+        y=zeros(size(v));
+        for n=1:problem.order
+            idx=problem.offsets(n)+1:problem.offsets(n+1);
+            B=reshape(v(idx),problem.dims(n),problem.rank); L=preconditioner{n};
+            X=(L.'\(L\B.')).'; y(idx)=X(:);
+        end
+        work.preconditioner_applications=work.preconditioner_applications+1; check_time();
+    end
+
+    function U=real_factors(U)
+        for n=1:numel(U)
+            assert(~any(imag(U{n}(:))~=0),'R4A:ComplexFactors','GN left the imposed real bounds.');
+            U{n}=real(U{n});
+            if any(~isfinite(U{n}(:))), error('R4A:NonfiniteFactors','Nonfinite GN factor.'); end
+        end
+    end
+
+    function check_time()
+        if toc(timer)>=opts.max_time
+            stop_reason='time_limit'; error('R4A:ControlledStop','Wall-clock budget reached.');
+        end
+    end
+
+    function append_trace()
+        trace.t(end+1,1)=toc(timer); trace.F(end+1,1)=last_F;
+        trace.fit(end+1,1)=last_fit; trace.kkt_rel(end+1,1)=stopping.relative_residual;
+        trace.iter(end+1,1)=accepted; trace.is_accepted(end+1,1)=true;
+        if opts.store_trace_factors, trace.x(:,end+1)=last_x; end
+    end
+end
