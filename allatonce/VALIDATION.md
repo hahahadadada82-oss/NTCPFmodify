@@ -29,3 +29,13 @@ These are correctness checks. No Class 1 timing or acceleration benefit has been
 ## Scope of the implementation
 
 The new files are isolated in the top-level `allatonce` directory. Existing AHALS updates, the original external adapters, and the original 23-method experiment source files are not modified by this extension. The GN source copy and L-BFGS-B hook binary are generated locally from the user's existing toolboxes; neither original toolbox is overwritten.
+
+## Retained-memory self-test correction
+
+The original MATLAB retained-memory fixture was unsuitable: the boundary quadratic triggers the upstream native memory refresh even without the Halpern hook. With its fixed anchor, later actual points repeat, so their zero secants correctly produce skipped updates. The final native `col` and `iupdat` counters are therefore not evidence that history was discarded on every step.
+
+The failure was reproduced with the same normalized upstream kernel SHA256 as the user's build (`aa08d294c0ff9fe64da4c327dfd033c0078a6b2be6d9e9d59885227c839c75a9`). In the original fixture, 15 transformed steps ended with zero retained pairs and 12 skipped updates. The same initial native memory refresh also appeared in the unmodified original kernel with no hook.
+
+`r4a_check_lbfgsb.m` now checks retained history using a separate deterministic positive-definite quadratic with an interior minimizer. The compiled C reproduction completed 15 transformed steps with 14 stored updates and 5 retained pairs, no resets or skips, and positive actual secant curvature. All 14 stored displacement/gradient pairs agreed exactly with the actual successive transformed points. The original fixture remains as a regression for repeated points and skipped zero secants; its final state is still checked.
+
+This correction changes the MATLAB self-test only. The MEX gateway, native kernel patch, solver updates and experiment settings are unchanged, so an already built hook does not need recompilation. MATLAB-side execution of the corrected test still needs to be performed on the user's machine.
