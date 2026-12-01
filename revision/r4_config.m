@@ -33,7 +33,10 @@ cfg.resume = true;
 cfg.cases = paper_cases();
 switch lower(char(suite))
     case 'paper'
-        % Ten classes; 20 tensors x 20 shared initializations per class.
+        % Main tau protocol: 10 tensors x 10 shared starts in every class.
+        cfg.datasets = 10; cfg.starts = 10;
+        cfg.max_iters = 1000;
+        cfg.inner_iters = 500;
     case 'smoke'
         cfg.datasets = 1; cfg.starts = 2;
         cfg.max_time = 2; cfg.max_iters = 20; cfg.inner_iters = 5;

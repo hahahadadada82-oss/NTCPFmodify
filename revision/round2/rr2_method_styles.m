@@ -1,5 +1,5 @@
 function [styles,specs] = rr2_method_styles(methods,legacy_history)
-%RR2_METHOD_STYLES Stable styles for 28 settings and legacy aliases.
+%RR2_METHOD_STYLES Stable styles for 23 default settings and legacy aliases.
 % Family sets hue, N/E/R sets marker/tone, BF/AF sets line/fill style.
 if nargin<2, legacy_history='BF'; end
 methods=reshape(cellstr(string(methods)),1,[]);

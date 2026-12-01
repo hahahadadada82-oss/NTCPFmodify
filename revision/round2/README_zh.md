@@ -1,12 +1,31 @@
 # Reviewer 4：统一 KKT 停机、N/E/R 与两个独立实验阶段
 
-使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_rerun/。
+使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_23_10x10/。
 
 以下 MATLAB/MEX/Tensorlab 数值运行需要在作者的实验机器执行。准备环境中的源代码检查不等于已复现论文结果。
 
 ## 1. 路径、外部依赖与检查
 
-先把 MATLAB 当前目录切到这份仓库根目录：
+先把 MATLAB 当前目录切到这份仓库根目录。环境和 addpath 已汇总到根目录的 `requirements.m`。先打开该文件；若自动检测不到外部工具包，在文件顶部填写 `lbfgsb_root` 和 `tensorlab_root` 的实际位置。常规调用只需：
+
+~~~matlab
+run('requirements.m');
+run('revision/round2/rr2_stage1_tau.m');
+~~~
+
+`requirements.m` 检查已有工具包与 MEX、配置项目和外部包路径；路径缺失时按脚本提示填写后重新运行。已经成功编译的 `lbfgsb_wrapper` 会复用，不因这次 MATLAB 文件更新而要求重编。第一阶段结束后先看图，再手工选方法运行第二阶段，详见第 5 节。
+
+首次配置时，可在正式批次前单独运行小问题检查：
+
+~~~matlab
+r4_preflight(true); % 汇总核心、gamma、缓存、KKT、profile与外部基线检查
+~~~
+
+这些是正确性检查，不是性能结果。若 MATLAB path 中仍有聊天附件旧辅助包，先移除，避免同名函数遮蔽当前仓库。
+
+### 可选：手工路径设置参考
+
+正常使用 `requirements.m` 时不需要逐条执行下列 addpath；保留供定位路径问题时使用。
 
 ~~~matlab
 repo = pwd;
@@ -29,15 +48,7 @@ which mpcg -all
 r4_dependencies(r4_method_ids(),true);
 ~~~
 
-如果 lbfgsb_wrapper 已成功编译并且 exist('lbfgsb_wrapper','file') 返回 3，本轮修改 MATLAB 文件不要求重新编译 MEX。首次安装才需要 mex -setup C 和 r4_build_lbfgsb(lbfgsb_root)。Tensor Toolbox 与 Tensorlab 是不同的软件；GN 使用 Tensorlab 的 nlsb_gndl，不会再经过 cpd_nls/cpd_core 的自定义 Algorithm 分派。安装来源及接口说明见 [外部基线说明](../baselines/README.md)。
-
-正式运行前：
-
-~~~matlab
-r4_preflight(true); % 汇总核心、gamma、缓存、KKT、profile与外部基线小检查
-~~~
-
-这些是小问题正确性检查，不是性能结果。若 MATLAB path 中仍有聊天附件旧辅助包，先移除，避免同名函数遮蔽当前仓库。
+如果 `lbfgsb_wrapper` 已成功编译且 `exist('lbfgsb_wrapper','file')` 返回 3，无须重新编译。首次安装才需要 `mex -setup C` 和 `r4_build_lbfgsb(lbfgsb_root)`。Tensor Toolbox 与 Tensorlab 是不同的软件；GN 使用 Tensorlab 的 `nlsb_gndl`，不会再经过 `cpd_nls/cpd_core` 的自定义 Algorithm 分派。安装来源及接口说明见 [外部基线说明](../baselines/README.md)。
 
 ## 2. 所有方法共同的目标与停机条件
 
@@ -60,18 +71,18 @@ F(U)=\frac12\|Y-\operatorname{CP}(U)\|_F^2
 
 原论文的变化量条件不再作为正式精度停止条件。gtol/ftol/xtol 仅为旧接口兼容字段。外部引擎的正原生目标/步长容差设为零，由适配器执行共同 KKT 条件；精确停滞、线搜索失败等原生终止仍如实报告，不自动等于 KKT 达标。
 
-类 1–2 保留最多 5000 次外迭代，类 3–10 保留 1000 次；共同时间上限默认 60 秒。这些是资源上限，不是收敛成功条件。单次操作可能越过时间上限，统计只将上限以内的在线记录计为达标，并另报超时量。
+主实验所有类别统一最多 1000 次外迭代。共同时间上限暂沿用上一版的 60 秒；它是继承设置，不是作者本次 10×10 参数要求新指定的值。这些是资源上限，不是收敛成功条件。单次操作可能越过时间上限，统计只将上限以内的在线记录计为达标，并另报超时量。
 
 KKT 小表示一阶驻点精度，不能单独证明全局最优。最终仍报告直接重构残差、相对残差、因子恢复误差、正则化目标和重复实验分布。
 
-## 3. 28 个执行配置与新的 N/E/R
+## 3. 23 个执行配置与新的 N/E/R
 
 ~~~matlab
 methods = r4_method_ids();
-numel(methods)    % 28
+numel(methods)    % 23
 ~~~
 
-构成为：4 个基线 AHALS/HER/L-BFGS-B/GN，以及 HC/HA/HFA/HFB × N/E/R × BF/AF 的 24 个配置。N 保留原名称，例如 HFA-BF、HFA-AF；E/R 使用 HFA-E-BF、HFA-R-AF 等明确名称。
+构成为：4 个基线 AHALS/HER/L-BFGS-B/GN、1 个 HC 代表，以及 HA/HFA/HFB × N/E/R × BF/AF 的 18 个动态系数配置，共 23 个。HC 代表使用兼容原代码的 ID：HC-BF。N 保留原名称，例如 HFA-BF、HFA-AF；E/R 使用 HFA-E-BF、HFA-R-AF 等明确名称。
 
 对每一因子块，记 W_k 为本轮 AHALS 输出，X_{k-1} 为上一轮实际采用的因子，W_{k-1} 为上一轮对应的 AHALS 输出：
 
@@ -84,7 +95,7 @@ h_{k-1}=X_{k-1}-W_{k-1},\quad s_k=W_k-X_{k-1},\quad
 
 BF 使用上一轮算子输出作历史参考，并使用未再次投影的调整参考；AF 使用上一轮实际迭代点作历史参考，并将本轮调整参考投影到非负正交象限。R 的调整参考因是可行点的凸组合，额外投影可以不改变它，但历史选择仍可能不同。
 
-**HC 的系数只依赖迭代编号，六个 HC 标签数学上同轨迹。**它们保留为显式配置，不宣称是六种不同算法，也不通过修改 HC 公式制造差别。28 是配置数，不是已证明各不相同的算法数。相同HC更新的实测时间可有运行波动，不能将其解释为变体的算法优势。
+**HC 的系数只依赖迭代编号，六个 HC 标签数学上同轨迹，因此正式批次只运行一次 HC-BF。**其余五个等价 HC 标签已从默认列表移除，不再重复计算。历史 ID 仍可用于识别旧记录或显式复现实验；不能把旧结果混入本轮 23 配置的 profile。
 
 ## 4. 第一阶段：全部配置的总 tau-plot
 
@@ -103,9 +114,11 @@ pilot_dirs = rr2_run_synthetic('legacy-paper','smoke', ...
 run('revision/round2/rr2_stage1_tau.m');
 ~~~
 
-脚本自动识别路径；若更换保存磁盘，只修改顶部 outroot。所有 24 个 Halpern 配置均为 halpern_safeguard=false，即 check=0：每轮采用加速点，不执行周期接受保护，但每步 KKT 停机和在线记录照常运行。HER 与外部基线保留各自的原生接受/重启机制。
+脚本自动识别路径；若更换保存磁盘，只修改顶部 outroot。所有 19 个 Halpern 配置均为 halpern_safeguard=false，即 check=0：每轮采用加速点，不执行周期接受保护，但每步 KKT 停机和在线记录照常运行。HER 与外部基线保留各自的原生接受/重启机制。
 
-正式配置保留原始数据尺度、xi=1e-30、内层 (inner_tolerance,inner_iters)=(0.1,500)、十类各 20 个张量和 20 个共同初值，共 10*20*20*28=112000 次方法运行。60 秒只是单次名义时间上限，满足 KKT 可提前结束；实际耗时以试跑和日志为准。
+正式配置保留原始数据尺度、xi=1e-30；按本次要求，每类生成 10 个独立 tensor instances，每个 instance 生成 10 个不同初值。内层 (inner_tolerance,inner_iters)=(0.1,500)，所有类别 max_iters=1000，stop_tolerance=kkt_target=1e-6。每类 10×10=100 个配对问题、100×23=2300 次方法运行；十类合计 1000 个配对问题、23000 次方法运行。
+
+同一个 (class, dataset, start) 下，所有方法收到完全相同的 Y 和 U0；初值在方法循环之外生成，各方法的随机执行顺序不会重新生成 U0。不同 start 使用不同初始化种子。60 秒沿用前轮共同时间上限，满足 KKT 可提前结束；实际耗时以日志为准。
 
 主图的时间成本为
 
@@ -118,10 +131,10 @@ t_{p,m}=\inf\{t:\eta_{p,m}(t)\le10^{-6}\text{ 且 }t\le T_{\max}\}.
 主要输出：
 
 ~~~text
-reviewer4_kkt_ner_rerun/
+reviewer4_kkt_ner_23_10x10/
   main_index.mat
-  main28/legacy_paper_paper/class_01/...class_10/
-  total_tau_28_configurations/
+  main23/legacy_paper_paper/class_01/...class_10/
+  total_tau_23_configurations/
     pooled_performance_profile.pdf
     pooled_performance_profile_N.pdf
     pooled_performance_profile_E.pdf
@@ -132,11 +145,11 @@ reviewer4_kkt_ner_rerun/
     pooled_methods.csv
     pooled_protocol.csv
     pooled_stopping_protocol.csv
-  objective_gap_tau_28_configurations/
+  objective_gap_tau_23_configurations/
     pooled_performance_profile.pdf
 ~~~
 
-N/E/R 分面仅拆开显示，仍使用完整 28 配置的时间分母；不会重新计算各分面的最快时间。主 KKT 图与 objective_gap_tau_28_configurations 下的旧进展指标副图明确分开。后者仍用共同最好已观察目标值及 gap_fraction=1e-4 构造目标，不是全局最优性证书。
+N/E/R 分面仅拆开显示，仍使用完整 23 配置的时间分母；不会重新计算各分面的最快时间。主 KKT 图与 objective_gap_tau_23_configurations 下的旧进展指标副图明确分开。后者仍用共同最好已观察目标值及 gap_fraction=1e-4 构造目标，不是全局最优性证书。
 
 每类还保存 kkt_profile.*、objective_gap_profile.*、quality_by_run.csv、quality_summary.csv 和两种首次达标时间表。最终独立校验的 KKT 不会回填到已计时轨迹中制造提前达标。
 
@@ -158,14 +171,14 @@ selection_name = 'manual_selection_01';
 run('revision/round2/rr2_stage2_median.m');
 ~~~
 
-该阶段使用前六类的固定 dataset 1 与主实验保存的全部 20 个共同初值。选 m 个配置即 120*m 次运行。默认继承相同正 KKT 阈值、接受机制和资源上限，并保存真实因子历史，离线计算原 f/e gap、直接残差、KKT 和共享排列下的因子方向/权重误差。曲线仅覆盖实际观测区间，不将提前终止后的值补齐到时间末端；图表记录每个时间位置可用的样本数量。
+该阶段使用前六类的固定 dataset 1 与主实验保存的全部 10 个共同初值。选 m 个配置即 60*m 次运行。默认继承相同正 KKT 阈值、接受机制和资源上限，并保存真实因子历史，离线计算原 f/e gap、直接残差、KKT 和共享排列下的因子方向/权重误差。曲线仅覆盖实际观测区间，不将提前终止后的值补齐到时间末端；图表记录每个时间位置可用的样本数量。
 
 记录大因子历史会增加开销，因此 median 运行时间不替换 stage 1 的速度排名。离线恢复误差计算耗时单独保存。结果在 <outroot>/median_selected/<selection_name>/。
 
 只有另做固定预算诊断时，才显式选择：
 
 ~~~matlab
-index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_rerun','main_index.mat'));
+index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10','main_index.mat'));
 fixed_dirs = rr2_run_median(index.main_dirs(1:6), selected_methods, ...
     fullfile(index.outroot,'median_fixed_budget_separate'),struct('fixed_budget',true));
 ~~~
@@ -227,4 +240,4 @@ COIL 预处理/分类分别由 rr2_prepare_coil20、rr2_classify_coil20 提供�
 
 manifest 保存方法列表、KKT 规则与阈值、gamma 规则、接受机制、数据参数和源码指纹。恢复运行只接受相同配置与同一源码；修改 solver/helper 后使用新目录。两个可编辑入口不进入数值源码指纹，但其实际配置和人工选择会保存。绝对结果路径写入索引后，不要随意移动目录。
 
-论文的实验节需要同步更新：统一 KKT 定义和逐外迭代频率；新的 gamma 与 N/E/R 参考机制；HC 重合说明；主 tau 的 KKT 目标与单独 objective-gap 副图；缓存复用和完整梯度成本；尚未完成的新图表保留待实验标记。
+论文的实验节需要同步更新：统一 KKT 定义和逐外迭代频率；新的 gamma 与 N/E/R 参考机制；HC 单一代表与去重说明；主 tau 的 KKT 目标与单独 objective-gap 副图；缓存复用和完整梯度成本；尚未完成的新图表保留待实验标记。

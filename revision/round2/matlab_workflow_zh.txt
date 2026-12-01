@@ -1,23 +1,28 @@
 Reviewer 4：图表对应与补充实验（2026-12-01）
 
-本文件补充当前 README_zh.md 的两阶段流程。当前规则：28配置、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。旧式(51)停机、旧恒零gamma和默认固定预算median已经替代。所有新结果需重跑，不能改名旧曲线。
+本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。旧式(51)停机、旧恒零gamma和默认固定预算median已经替代。所有新结果需重跑，不能改名旧曲线。
+
+常规入口（MATLAB 当前目录为仓库根目录）：
+  run('requirements.m');
+  run('revision/round2/rr2_stage1_tau.m');
+外部包未自动找到时，在 requirements.m 中填写 lbfgsb_root/tensorlab_root；已编译 MEX 复用。手工路径细节见 README_zh.md 第1节。
 
 一、原论文图表与新输出对应
 
-原总tau：rr2_stage1_tau.m运行十类全部配置，rr2_pool_profiles生成KKT总图及独立objective-gap副图。KKT图回答达到同一一阶精度的速度，objective-gap是相对观察进展，两者均不证明全局最优。
+原总tau：rr2_stage1_tau.m运行十类全部23配置，每类2300次求解、十类23000次求解；同(class,dataset,start)的所有方法共享完全相同Y/U0，随机方法顺序不改变配对。共同60秒时间上限沿用前轮设置。rr2_pool_profiles生成KKT总图及独立objective-gap副图。KKT图回答达到同一一阶精度的速度，objective-gap是相对观察进展，两者均不证明全局最优。
 
-原Fig.7–9 median：先看完整tau再手工选方法。rr2_stage2_median.m使用前六类dataset1和原20个共同初值。默认仍统一正KKT停机，真实终止后不延拓；恢复误差曲线来自实际因子历史，不能用终点推造历史。
+原Fig.7–9 median：先看完整tau再手工选方法。rr2_stage2_median.m使用前六类dataset1和主实验保存的10个共同初值。默认仍统一正KKT停机，真实终止后不延拓；恢复误差曲线来自实际因子历史，不能用终点推造历史。
 
 原TableIII机制效果：check=0主记录没有参考窗口/回退事件，不能把“没执行检查”当零失败。若做周期保护组，另设halpern_safeguard=true，每步KKT仍检查；r4_paired_ablation为独立等sweep下降诊断，不能混作主计时。
 
-原TableIV内迭代：只对具有AHALS内迭代的所选方法做配对。宽松(.1,500)取新主记录，严格(1e-4,1000)单独运行Class1–4、dataset1、20初值；L-BFGS-B/GN不属于这个内迭代消融。
+原TableIV内迭代：只对具有AHALS内迭代的所选方法做配对。宽松(.1,500)取新主记录，严格(1e-4,1000)单独运行Class1–4、dataset1、10初值；L-BFGS-B/GN不属于这个内迭代消融。
 
 原Fig.10–12：真实数据准备和调用见第四节；仍需要作者提供原数据/预处理。f(k)-f_min及e(k)-e_min只说明相对观察进展，必须配合不平移的残差、KKT和恢复指标。
 
 二、补充实验共同初始化
 
 完成stage1且人工确定selected_methods后：
-  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_rerun','main_index.mat'));
+  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10','main_index.mat'));
   main_dirs=index.main_dirs; mainopts=index.mainopts; outroot=index.outroot;
   optional_root=fullfile(outroot,'optional_selected');
   if ~isfolder(optional_root), mkdir(optional_root); end
@@ -33,7 +38,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
   parent=load(fullfile(main_dirs{1},'manifest.mat'),'cfg');
   for j=1:numel(values)
       cfg=parent.cfg;
-      cfg.methods=selected_methods; cfg.datasets=5; cfg.starts=20;
+      cfg.methods=selected_methods; cfg.datasets=5; cfg.starts=mainopts.starts;
       assert(isequal(cfg.cases.dims,[50,50,50]) && cfg.cases.rank==5);
       assert(all(cfg.cases.noise_levels==0));
       cfg.cases.collinearity=values(j);
@@ -51,17 +56,17 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 3.2 严格内层（只改内层）
   if ~isempty(selected_inner)
       strict=mainopts; strict.methods=selected_inner;
-      strict.datasets=1; strict.starts=20;
+      strict.datasets=1; strict.starts=mainopts.starts;
       strict.inner_tolerance=1e-4; strict.inner_iters=1000;
       strict_dirs=rr2_run_synthetic('legacy-paper','paper', ...
           fullfile(optional_root,'inner_strict'),1:4,strict);
   end
 
-若b个适用方法，共80b次；与新主数据中同(class,dataset,start,method)配对比较。统一外层KKT阈值不变。若没有适用方法，本项不运行。
+若b个适用方法，默认10初值共40b次；与新主数据中同(class,dataset,start,method)配对比较。统一外层KKT阈值不变。若没有适用方法，本项不运行。
 
 3.3 无噪声更严格KKT
   accuracy=mainopts; accuracy.methods=selected_methods;
-  accuracy.datasets=1; accuracy.starts=20;
+  accuracy.datasets=1; accuracy.starts=mainopts.starts;
   accuracy.max_time=120; accuracy.max_iters=10000;
   accuracy.stop_tolerance=1e-8; accuracy.kkt_target=1e-8;
   accuracy_dirs=rr2_run_synthetic('legacy-paper','paper', ...
@@ -71,7 +76,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 3.4 周期保护
   guarded=mainopts; guarded.methods=selected_methods;
-  guarded.datasets=1; guarded.starts=20;
+  guarded.datasets=1; guarded.starts=mainopts.starts;
   guarded.halpern_safeguard=true; guarded.check_interval=5;
   guarded_dirs=rr2_run_synthetic('legacy-paper','paper', ...
       fullfile(optional_root,'guarded_q5'),1:2,guarded);
@@ -80,7 +85,7 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 四、原 Fig.10–12 真实数据流程
 
-本节仅为后续参考，两阶段脚本均不调用。五个配置使用你手选的m法，各20个共同初值，共100m次分解，60 s名义预算为5m/3 h。两种COIL训练比例复用同一新特征，不重复做CP。真实任务不重新筛选另一组方法，也不强制把全部28配置再跑一遍。
+本节仅为后续参考，两阶段脚本均不调用；下述真实数据的20初值是独立任务设置，不是本轮tau的10初值默认值。五个配置使用你手选的m法，各20个共同初值，共100m次分解，60 s名义预算为5m/3 h。两种COIL训练比例复用同一新特征，不重复做CP。真实任务不重新筛选另一组方法，也不强制把全部23配置再跑一遍。
 
 8.1 prepared MAT 文件协议
 rr2_run_observed 不猜原始 MAT 的变量名，也不虚构 Tucker 压缩。输入文件必须确实包含：

@@ -104,8 +104,13 @@ draw_profile(pooled,method_styles,1:numel(methods), ...
     fullfile(output_dir,'pooled_performance_profile.pdf'),'');
 % Display-only panels retain the FULL set's best-time denominator and rho.
 % They do not reselect targets or recompute profiles on a smaller method set.
+% The sole default HC result is reused in every N/E/R panel without another
+% run. Historical lists containing multiple HC labels retain their filters.
+is_hc=strcmp({method_specs.family},'HC');
+shared_hc=is_hc & (nnz(is_hc)==1);
 for modification={'N','E','R'}
-    included=~[method_specs.is_halpern] | strcmp({method_specs.modification},modification{1});
+    included=~[method_specs.is_halpern] | shared_hc | ...
+        strcmp({method_specs.modification},modification{1});
     draw_profile(pooled,method_styles,find(included), ...
         fullfile(output_dir,['pooled_performance_profile_',modification{1},'.pdf']), ...
         ['; ',modification{1},' panel (full-set time ratios)']);

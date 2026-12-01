@@ -14,8 +14,7 @@ switch lower(suite)
     otherwise
         error('RR2:Suite','Use paper, smoke, hard, ablation, or noiseless.');
 end
-% 24 coefficient/modification/history configurations plus four baselines.
-% The six HC labels share an identical update and are recorded as such.
+% One HC representative, 18 dynamic Halpern configurations, four baselines.
 cfg.methods=r4_method_ids();
 cfg.stopping_rule='projected_kkt_relative_v1';
 cfg.stop_tolerance=1e-6;
@@ -42,16 +41,12 @@ if ~isempty(class_ids)
     assert(all(ismember(class_ids,available)),'Requested class ID does not belong to this suite.');
     cfg.cases=cfg.cases(ismember(available,class_ids));
 end
-% Preserve the paper's classwise iteration budgets, while replacing its
-% change-based stopping condition by the SAME KKT threshold in every class.
+% Current main tau protocol uses the SAME sample counts and outer cap in
+% every class, independently of its dimensions/rank/noise settings.
 if strcmpi(suite,'paper')
-    caps=1000*ones(size(cfg.cases));
-    caps(ismember([cfg.cases.id],[1,2]))=5000;
-    if numel(unique(caps))>1
-        error('RR2:SplitClasses', ...
-            'Use rr2_run_synthetic for all classes, or select a class in rr2_config.');
-    end
-    cfg.max_iters=caps(1);
+    cfg.datasets=10;
+    cfg.starts=10;
+    cfg.max_iters=1000;
 end
 if strcmpi(suite,'noiseless')
     assert(all(arrayfun(@(s)all(s.noise_levels==0),cfg.cases)));

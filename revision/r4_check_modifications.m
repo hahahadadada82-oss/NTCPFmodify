@@ -5,8 +5,8 @@ r4_setup();
 families={'HC','HA','HFA','HFB'};
 modifications={'N','E','R'}; histories={'BF','AF'};
 ids=r4_method_ids(); specs=r4_method_specs(ids);
-assert(numel(ids)==28 && numel(unique({specs.canonical_id}))==28);
-assert(nnz([specs.is_halpern])==24 && nnz(strcmp({specs.trajectory_id},'HC'))==6);
+assert(numel(ids)==23 && numel(unique({specs.canonical_id}))==23);
+assert(nnz([specs.is_halpern])==19 && nnz(strcmp({specs.trajectory_id},'HC'))==1);
 for k=1:numel(families)
     for m=1:numel(modifications)
         for q=1:numel(histories)
@@ -15,7 +15,13 @@ for k=1:numel(families)
             assert(strcmp(spec.family,families{k}) && ...
                 strcmp(spec.modification,modifications{m}) && strcmp(spec.history,histories{q}));
             assert(strcmp(spec.gamma_rule,'previous_correction_budget_v1'));
-            assert(any(strcmp(ids,spec.canonical_id)));
+            if strcmp(spec.family,'HC')
+                % Historical HC aliases remain readable, but only HC-BF
+                % belongs to the default formal experiment list.
+                assert(strcmp(spec.trajectory_id,'HC') && any(strcmp(ids,'HC-BF')));
+            else
+                assert(any(strcmp(ids,spec.canonical_id)));
+            end
         end
     end
 end
@@ -110,7 +116,8 @@ assert(protocol.modification_verified_from_saved_metadata);
 
 report=struct('passed',true,'configuration_count',numel(ids), ...
     'gamma_rule','previous_correction_budget_v1','nonzero_gamma',expected_gamma, ...
-    'coefficients_N_E_R',coefficients,'HC_declared_labels',6, ...
+    'coefficients_N_E_R',coefficients,'HC_default_configurations',1, ...
+    'HC_legacy_aliases_checked',6, ...
     'HC_distinct_trajectories',1,'overflow_ratio_passed',true);
 end
 

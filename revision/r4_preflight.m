@@ -5,8 +5,8 @@ function report = r4_preflight(include_external)
 if nargin<1, include_external=true; end
 r4_setup();
 report.smoke=r4_smoke_test(false);
-% The built-in smoke suite already checks all 26 block configurations,
-% their stopping rules and the shared cache. Do not repeat those runs.
+% The smoke suite already checks the default block configurations, legacy
+% HC aliases, stopping rules and the shared cache. Do not repeat those runs.
 report.cache=report.smoke.kkt_cache;
 report.stopping=report.smoke.common_stopping;
 report.profiles=r4_check_profiles();

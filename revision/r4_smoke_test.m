@@ -11,7 +11,7 @@ delta=r4_reconstruct(U,problem)-Y;
 assert(norm(delta(:))<1e-12,'Legacy and shared tensor conventions disagree.');
 report.gradients=r4_check_gradients();
 report.kkt_cache=r4_check_kkt_cache();
-report.method_dispatch=r4_check_methods(true); % all 24 Halpern configurations
+report.method_dispatch=r4_check_methods(true); % 19 defaults plus legacy HC alias checks
 report.common_stopping=r4_check_stopping(include_external);
 U0={rand(5,2),rand(6,2),rand(4,2)};
 [~,modes]=dim_norm_mode(Y);
@@ -26,7 +26,7 @@ assert(abs(answer-1.2)<1e-12,'Ridge HALS update does not solve its column proble
 [beta,~]=halpernstep(1,U0{1},U0{1},U0{1},U0{1},'HFB','N','BF');
 assert(isfinite(beta),'Degenerate Halpern coefficient is not safeguarded.');
 cfg=r4_config('smoke'); cfg.max_time=Inf; cfg.max_iters=5;
-cfg.methods={'AHALS','HER'}; % the other 24 block configurations were checked above
+cfg.methods={'AHALS','HER'}; % the 19 default Halpern configurations were checked above
 cfg.store_trace_factors=true;
 for k=1:numel(cfg.methods)
     method=cfg.methods{k};

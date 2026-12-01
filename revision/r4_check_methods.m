@@ -1,10 +1,14 @@
 function report = r4_check_methods(include_dispatch)
-%R4_CHECK_METHODS Check 28 IDs and all 24 Halpern configurations in the core.
+%R4_CHECK_METHODS Check 23 default IDs and legacy Halpern aliases in the core.
+% Formal experiments run HC-BF once. The tiny compatibility checks below
+% still compare all six historical HC labels to verify identical updates.
 % Requires MATLAB, but no external solver. Not a performance benchmark.
 if nargin<1, include_dispatch=true; end
 r4_setup();
 ids=r4_method_ids(); specs=r4_method_specs(ids,'BF');
-assert(numel(ids)==28 && numel(unique({specs.canonical_id}))==28);
+assert(numel(ids)==23 && numel(unique({specs.canonical_id}))==23);
+assert(nnz([specs.is_halpern])==19 && nnz(strcmp({specs.family},'HC'))==1);
+assert(numel(unique({specs.trajectory_id}))==23 && any(strcmp(ids,'HC-BF')));
 families={'HC','HA','HFA','HFB'}; histories={'BF','AF'};
 modifications={'N','E','R'};
 for k=1:numel(families)
@@ -102,7 +106,10 @@ for guarded=[false,true]
     assert(hc_count==6);
 end
 report.dispatch_checked=true;
-report.dispatched_halpern_configurations=24;
+report.default_halpern_configurations=19;
+report.default_HC_configurations=1;
+report.compatibility_halpern_ids_checked=24;
+report.HC_legacy_aliases_checked=6;
 report.safeguard_protocols_checked=2;
 report.passed=true;
 end

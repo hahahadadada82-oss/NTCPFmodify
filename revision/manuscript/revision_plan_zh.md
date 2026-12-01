@@ -1,12 +1,15 @@
 > **2026-12-01 当前协议更新：下文保留为前轮修稿讨论档案，不是当前代码说明。**
 > 作者已指定全部方法逐实际外层点采用统一 KKT 残差停机（默认 1e-6），周期参数仅控制加速接受。
 > N/E/R 已按 gamma=||Xprev-Wprev||/(||Xprev-Wprev||+||W-Xprev||) 恢复，零分母取零，版本 previous_correction_budget_v1。
-> 正式比较为 28 个执行配置；HC 六标签数学同轨迹。主 tau 是共同 KKT 首次达标时间，objective-gap 副图单独保存。
-> median 默认继承相同 KKT 规则；固定预算仅显式 fixed_budget=true 开启。新结果目录 reviewer4_kkt_ner_rerun。
+> 正式比较为 23 个执行配置：四基线 + HC-BF 单一 HC 代表 + HA/HFA/HFB × N/E/R × BF/AF。HC 等价标签不重复运行。
+> 主 tau 每类10个实例×每实例10个共同初值，所有类别 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、KKT=1e-6；十类共23000次求解，同一配对问题各方法共用相同Y/U0。60秒上限沿用前轮设置。
+> 主 tau 是共同 KKT 首次达标时间，objective-gap 副图单独保存。
+> median 默认继承相同 KKT 规则和每实例10个初值；固定预算仅显式 fixed_budget=true 开启。新结果目录 reviewer4_kkt_ner_23_10x10。
 > 因此下文“删除 E/R”“恢复式(51)作主停机”“median自动禁用精度停机”等建议已被替代，不得直接复制进论文。
+> 环境入口为仓库根目录的 `requirements.m`；先 `run('requirements.m')`，再运行 `revision/round2/rr2_stage1_tau.m`。
 > 完整当前执行方案见 [round2/README_zh.md](../round2/README_zh.md)。本更新没有改写作者选定的收敛证明。
 >
-> 提交前应同步：新的参考调整公式/幅度上界、逐外迭代 KKT 定义、缓存复用与实际成本、N/E/R 消融和HC重合说明。
+> 提交前应同步：新的参考调整公式/幅度上界、逐外迭代 KKT 定义、缓存复用与实际成本、N/E/R 消融和HC去重说明。
 > KKT仅说明一阶精度，仍需未平移重构误差、恢复误差与成功率；未运行的实验不能填写结论。
 
 ---

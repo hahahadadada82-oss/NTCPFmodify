@@ -7,15 +7,22 @@ MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, 
 本轮全部实验代码已放在同一个仓库中。使用 `reviewer4-revision-20261130`
 分支，并阅读 [完整中文运行说明](revision/round2/README_zh.md)。
 
-- [第一阶段：28 个配置的统一 KKT tau-plot](revision/round2/rr2_stage1_tau.m)
+- [环境与依赖路径入口](requirements.m)
+- [第一阶段：23 个配置的统一 KKT tau-plot](revision/round2/rr2_stage1_tau.m)
 - [第二阶段：手工选择方法后的 median 实验](revision/round2/rr2_stage2_median.m)
 - [全部辅助脚本及详细说明](revision/round2/)
 
-在 MATLAB 中切换到仓库根目录，按说明安装 L-BFGS-B MEX 和 Tensorlab 后：
+在 MATLAB 中切换到仓库根目录。先打开 `requirements.m`，必要时填写
+`lbfgsb_root` 和 `tensorlab_root`，然后运行：
 
 ```matlab
+run('requirements.m');
 run('revision/round2/rr2_stage1_tau.m');
 ```
+
+`requirements.m` 自动检测已有工具包和编译的 MEX、配置项目与依赖路径。
+已有 `lbfgsb_wrapper` 会复用；缺少 MEX 时才按脚本流程编译。
+外部包未找到时，根据提示填写安装路径。
 
 第一阶段生成总图后结束。看完图后，编辑第二阶段脚本中的
 `selected_methods`，再单独运行：
@@ -25,16 +32,21 @@ run('revision/round2/rr2_stage2_median.m');
 ```
 
 入口自动识别仓库路径，默认结果目录为
-`revision/results/reviewer4_kkt_ner_rerun/`。第一阶段的 24 个 Halpern 配置
+`revision/results/reviewer4_kkt_ner_23_10x10/`。第一阶段的 19 个 Halpern 配置
 全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
 不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
 全部方法每个实际外层迭代使用同一个 KKT 残差阈值 1e-6 停机，median 默认继承同一规则。
-N/E/R 使用新的历史修正幅度；HC 的六个配置同轨迹，28 是配置数。
+N/E/R 使用新的历史修正幅度；HC 只运行 `HC-BF` 一个代表，
+HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个。
+每类 10 个 instances、每实例 10 个不同初值；同一个 `(class,dataset,start)`
+的所有方法共享完全相同的张量与初始因子。所有主实验类别 `max_iters=1000`、
+`inner_tolerance=0.1`、`inner_iters=500`、KKT 容差 `1e-6`。
+十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
 MATLAB 数值实验仍需在作者的实验环境运行。
 
-## Setup
+## Archived example setup (optional)
 
-From the project root, run `RunMeFirst.m` in MATLAB, or add the following directories to the MATLAB path:
+The current revision workflow uses [requirements.m](requirements.m). For the older standalone examples below, run `RunMeFirst.m` in MATLAB, or add the following directories to the MATLAB path:
 
 ```matlab
 addpath('ncpd_algos');

@@ -1,5 +1,14 @@
 # All-at-once nonnegative CP baselines
 
+For the current experiment, start from the repository-root [requirements.m](../../requirements.m). Open it first to set lbfgsb_root and tensorlab_root if automatic discovery cannot find the installations, then run:
+
+```matlab
+run('requirements.m');
+run('revision/round2/rr2_stage1_tau.m');
+```
+
+The setup script configures project and external-package paths, reuses an existing compiled lbfgsb_wrapper, and compiles only when the MEX is missing. Missing package locations are reported with path instructions. The manual install and addpath commands below remain useful for first installation or troubleshooting. The two-stage experiment is documented in [the Chinese workflow](../round2/README_zh.md); Stage 2 starts only after the author selects methods.
+
 The two adapters minimize exactly the same objective as the revised block methods:
 
 \[
@@ -100,13 +109,13 @@ r4_preflight(true);  % all core/cache/gamma/KKT/profile and both external checks
 
 The GN external check also runs `r4_check_gn_product` before invoking Tensorlab. This checks the matrix-free product against an independently formed Jacobian on small problems, including zero columns and the regularization term. It is a derivative check, not a benchmark result.
 
-Run `r4_preflight(true)` before starting the fresh Stage 1 batch. It checks the common formula's edge cases and exercises both a positive shared tolerance and budget-only mode with all 28 actual solver configurations. It requires both installed external engines; this tiny correctness check is not a timing comparison.
+Run `r4_preflight(true)` before starting the fresh Stage 1 batch. It checks the common formula's edge cases and exercises both a positive shared tolerance and budget-only mode with all 23 default solver configurations. It requires both installed external engines; this tiny correctness check is not a timing comparison.
 
 An individual run uses the same interface for either engine:
 
 ```matlab
 problem = r4_problem(Y,rank,xi);
-opts = struct('max_iters',5000,'max_time',60, ...
+opts = struct('max_iters',1000,'max_time',60, ...
               'stop_tolerance',1e-6,'trace',true);
 a = r4_run_lbfgsb(problem,U0,opts);
 b = r4_run_tensorlab_gn(problem,U0,opts);
@@ -125,10 +134,10 @@ validation remains in `validation_time`. This switch performs no truth
 matching or extra KKT computations. It leaves the native solver updates and
 the full timing batch's default storage unchanged.
 
-The formal runner now resolves 28 explicit configuration IDs using
+The formal runner uses 23 default configuration IDs resolved by
 `r4_method_spec`/`r4_method_specs`; these two external engines retain their
 `L-BFGS-B` and `GN` IDs. Every result includes resolved method metadata. See
-`../README.md` for the 24 N/E/R and BF/AF Halpern configurations.
+`../README.md` for the 19 Halpern configurations: one HC representative (HC-BF) and HA/HFA/HFB x N/E/R x BF/AF. Equivalent HC labels are not repeated in the default batch.
 The main Halpern-only `halpern_safeguard=false` flag does not disable either
 external optimizer's native acceptance strategy. Their result/details
 metadata use `lbfgsb_native` and `gn_native_trust_region`, respectively.
@@ -142,7 +151,7 @@ G(U)=x-\max(0,x-\nabla F(x)),\qquad
 \mathrm{kkt\_rel}=\|G(U)\|_2/\max(1,\|x\|_2),\quad x=\mathrm{pack}(U).
 \]
 
-All 28 configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The common default is stop_tolerance=1e-6 for every class. Class 1/2 retain 5000 outer iterations and Classes 3–10 retain 1000, with an additional shared 60-second time budget. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
+All 23 default configurations use the same normalized KKT residual above through utils/ntcpf_kkt_test.m, at every actual accepted outer point and at initialization. The main batch uses ten instances per class and ten starts per instance; all methods receive the same tensor and exact initial factors for each (class, instance, start). Every class has max_iters=1000 and stop_tolerance=kkt_target=1e-6. Block-method inner settings are inner_tolerance=0.1 and inner_iters=500; the GN conjugate-gradient settings above are separate parameters. The existing additional shared 60-second time budget is inherited from the preceding protocol, not newly specified in the ten-by-ten request. Periodic Halpern acceptance checks do not reduce KKT monitoring frequency.
 
 The adapters reuse the optimizer's gradient at the current accepted point; they do not calculate an extra full gradient just to construct KKT. Positive native objective/step tolerances are zeroed. Legacy gtol/ftol/xtol are compatibility fields, not distinct accuracy rules. Native numerical returns are retained separately unless the actual returned point meets the common KKT condition.
 

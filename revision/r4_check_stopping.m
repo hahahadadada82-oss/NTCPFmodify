@@ -1,6 +1,6 @@
 function report = r4_check_stopping(include_external)
 %R4_CHECK_STOPPING Check one KKT rule at every actual outer point.
-% false: all 26 built-in configurations; true: all 28, including the native
+% false: all 21 built-in configurations; true: all 23, including the native
 % external engines. Tiny deterministic checks, not publication experiments.
 if nargin<1, include_external=false; end
 r4_setup();
@@ -29,10 +29,13 @@ assert(yes && abs(s.kkt_rel-1/sqrt(5))<eps);
 
 for class_id=1:10
     c=rr2_config('legacy-paper','paper',class_id);
-    cap=1000; if class_id<=2, cap=5000; end
-    assert(c.stop_tolerance==1e-6 && c.kkt_target==1e-6 && c.max_iters==cap && ...
+    assert(c.stop_tolerance==1e-6 && c.kkt_target==1e-6 && c.max_iters==1000 && ...
+        c.datasets==10 && c.starts==10 && c.inner_tolerance==0.1 && ...
         strcmp(c.stopping_rule,'projected_kkt_relative_v1'));
-    assert(numel(c.methods)==28,'Every class must expose the same 28 settings.');
+    assert(numel(c.methods)==23,'Every class must expose the same 23 settings.');
+    class_specs=r4_method_specs(c.methods,c.history);
+    assert(nnz(strcmp({class_specs.family},'HC'))==1, ...
+        'The formal comparison must run the HC trajectory only once.');
 end
 default_options=r4_options();
 assert(default_options.stop_tolerance==1e-6);

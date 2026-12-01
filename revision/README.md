@@ -4,18 +4,19 @@ This revision implements the author's requested common first-order stopping rule
 
 ## Run the two stages separately
 
-The complete installation, paper-class runs, optional studies and interpretation are in [the Chinese workflow](round2/README_zh.md). From the repository root, after adding the external solvers:
+The complete installation, paper-class runs, optional studies and interpretation are in [the Chinese workflow](round2/README_zh.md). From the repository root, open requirements.m first if you need to set lbfgsb_root or tensorlab_root, then run:
 
 ~~~matlab
-addpath('revision'); r4_setup();
-r4_preflight(true); % 汇总核心、gamma、缓存、KKT、profile与外部基线小检查
+run('requirements.m');
 run('revision/round2/rr2_stage1_tau.m');
 % Review the complete KKT tau plot.
 % Edit selected_methods in rr2_stage2_median.m; then run it separately:
 % run('revision/round2/rr2_stage2_median.m');
 ~~~
 
-The default output is revision/results/reviewer4_kkt_ner_rerun. This is a new protocol: do not overwrite old manifests or bypass source-signature checks. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
+requirements.m collects project and external-package paths in one place, detects existing packages and the compiled MEX, and reuses an existing lbfgsb_wrapper. If paths are missing, follow its instructions and edit the two root settings; no manual addpath list is needed for the normal workflow. Manual path setup remains available in the Chinese workflow. Optional small numerical checks can be run with r4_preflight(true) before the formal batch.
+
+The default output is revision/results/reviewer4_kkt_ner_23_10x10. This is a new protocol: do not overwrite old manifests or bypass source-signature checks. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
 
 ## Common objective and stopping rule
 
@@ -39,11 +40,11 @@ The initial point and every actual complete outer iterate are checked. A block-m
 
 The periodic acceptance parameter q controls acceptance checks only. The convergence theorem's asymptotic checkpoint subsequence does not require checkpoint-only numerical stopping. A small KKT residual is first-order accuracy, not a local-minimum or global-optimality certificate.
 
-Class 1/2 iteration ceilings remain 5000; other original classes retain 1000. The additional common time limit defaults to 60 seconds. Budget stops and native numerical termination are separate from KKT convergence. A positive threshold triggers accuracy stopping; zero explicitly disables accuracy stopping for every configured method in a separately declared budget study.
+Every main-study class now has a common ceiling of 1000 outer iterations. The existing additional time limit remains 60 seconds; this is inherited from the preceding protocol, not newly specified by the author in the 10-by-10 request. Budget stops and native numerical termination are separate from KKT convergence. A positive threshold triggers accuracy stopping; zero explicitly disables accuracy stopping for every configured method in a separately declared budget study.
 
-## The N/E/R rule and 28 configuration IDs
+## The N/E/R rule and 23 configuration IDs
 
-r4_method_ids() retains the original twelve N/baseline IDs in their original order, then adds sixteen E/R IDs. The configurations are four baselines plus HC/HA/HFA/HFB x N/E/R x BF/AF.
+r4_method_ids() returns 23 configurations: four baselines, one HC representative (HC-BF), and HA/HFA/HFB x N/E/R x BF/AF. Each of the three dynamic families contributes six configurations. N retains its existing spelling, such as HFA-BF.
 
 ~~~matlab
 % Examples:
@@ -63,13 +64,13 @@ A zero denominator gives zero. N/E/R use W_k, W_k+gamma*s_k and W_k-gamma*s_k as
 
 BF uses the preceding operator output and the unprojected adjusted reference. AF uses the preceding actual iterate and the projected adjusted reference. When reference selection changes after a restart, history must correspond to the actually selected point.
 
-HC's lambda=1/(k+2) is independent of all these references. Its six labels have identical updates and trajectory_id='HC'; they remain explicit configurations and are not represented as distinct mathematical algorithms. New E/R results require new runs; old zero-gamma results cannot be relabelled.
+HC's lambda=1/(k+2) is independent of all these references. Stage 1 runs only HC-BF as the single HC representative; it does not run the other five equivalent HC labels. Their legacy IDs remain accepted for loading or explicitly reproducing older runs, but they are excluded from the default list. New E/R results require new runs; old zero-gamma results cannot be relabelled.
 
 Results and manifests store modification, gamma_rule=previous_correction_budget_v1 for Halpern, and method specifications. Baselines have gamma_rule=not_applicable.
 
 ## Main acceptance protocol
 
-Stage 1 uses halpern_safeguard=false (check=0) for all 24 Halpern configurations: every finite projected acceleration becomes the next iterate. KKT monitoring and timed logging still run every outer iteration. This flag does not disable HER's restart or either external solver's native acceptance strategy.
+Stage 1 uses halpern_safeguard=false (check=0) for all 19 Halpern configurations: every finite projected acceleration becomes the next iterate. KKT monitoring and timed logging still run every outer iteration. This flag does not disable HER's restart or either external solver's native acceptance strategy.
 
 A separate halpern_safeguard=true study applies periodic reference checks. It still tests KKT each outer iteration and logs actual intermediate iterates, not only checkpoints. The mechanism is recorded in acceptance_mode and must match across pooled studies. The numerical reference is one cyclic column-HALS sweep; its connection to the manuscript's theorem assumptions remains a mathematical issue separate from logging and stopping.
 
@@ -87,7 +88,7 @@ Runtime includes initialization, online KKT, callbacks, logging and actual final
 
 r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Observation noise is controlled by noise_levels, independently of xi.
 
-The formal batch is ten classes x twenty tensors x twenty shared starts x twenty-eight configurations = 112,000 runs. Classwise 5000/1000 iteration ceilings are retained; the KKT tolerance is now identical across all classes. Source signatures and configuration signatures prevent resume into a different implementation.
+The formal batch is ten classes x ten tensor instances x ten starts per instance x twenty-three configurations = 23,000 solver runs. Each class contains 100 paired problems and 2,300 solver runs. For a given (class, instance, start), every method receives the same tensor and the exact same initial factor tuple. The ten starts differ within each instance; randomized method execution order does not alter these pairings. Every class uses max_iters=1000, inner_tolerance=0.1, inner_iters=500, and stop_tolerance=kkt_target=1e-6. Source signatures and configuration signatures prevent resume into a different implementation.
 
 r4_config('accuracy') uses xi=0 explicitly; rr2_config('legacy-paper','noiseless',...) deliberately restores the common xi. These are different studies and must not be confused.
 
@@ -105,11 +106,11 @@ The KKT target is cfg.kkt_target, default 1e-6. A missing hit is Inf. Initial st
 
 The secondary objective target is b+gap_fraction*max(F0-b,1e-14), where b is the best within-budget observation over the full comparison. It is not a known global minimum. A problem without observable progress remains explicitly flagged.
 
-rr2_pool_profiles requires matching stopping/gamma/acceptance/objective protocols and the same KKT tolerance. Its N/E/R panel PDFs only split the display: all ratios and denominators remain those of the full 28-configuration comparison. No artificial terminal rho=1 is added.
+rr2_pool_profiles requires matching stopping/gamma/acceptance/objective protocols and the same KKT tolerance. Its N/E/R panel PDFs only split the display: all ratios and denominators remain those of the full 23-configuration comparison. No artificial terminal rho=1 is added.
 
 ## Selected-method median study
 
-rr2_run_median reruns fixed dataset 1 and all parent initializations for only the author's chosen subset. By default it inherits the parent's positive KKT tolerance and all acceptance/budget settings. Snapshots add timed storage overhead, so its runtime does not replace the main tau experiment.
+rr2_run_median reruns fixed dataset 1 and all ten saved parent initializations for only the author's chosen subset. With all six default dense classes and m selected methods, this gives 60m solver runs. By default it inherits the parent's positive KKT tolerance and all acceptance/budget settings. Snapshots add timed storage overhead, so its runtime does not replace the main tau experiment.
 
 Only an explicit fourth argument struct('fixed_budget',true) disables accuracy stopping for all selected methods together; that alternative is labelled and must use a separate output directory.
 

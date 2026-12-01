@@ -6,29 +6,24 @@ revision/round2/README_zh.md
 此前“12 配置 + 式(51)停机 + median自动关闭精度停机”的流程已被本次作者要求替代。不要从旧聊天代码片段、旧 manifest 或旧论文曲线恢复到新结果目录。
 
 一、准备
-在仓库根目录：
-  repo=pwd;
-  addpath(fullfile(repo,'revision'));
-  r4_setup();
-  addpath(fullfile(lbfgsb_root,'Matlab'));
-  addpath(genpath(tensorlab_root));
-  r4_dependencies(r4_method_ids(),true);
-  r4_preflight(true);
+把 MATLAB 当前目录设为仓库根目录，先打开根目录 requirements.m；如果自动检测不到包，在文件顶部填写实际 lbfgsb_root/tensorlab_root。
+  run('requirements.m');
 
-lbfgsb_root/tensorlab_root 是实际外部安装路径。已成功编译的 lbfgsb_wrapper MEX 不因本次 MATLAB 文件更新而必须重编。
+该脚本汇总项目和外部包 addpath、检测已有包及 MEX。缺少路径时按提示填写后重新运行；已成功编译的 lbfgsb_wrapper 复用，无须因本次 MATLAB 修改而重编。
+手工 addpath 仅作可选定位参考，见 README_zh.md 第1节。首次正式运行前如需数值检查，可单独运行 r4_preflight(true)。
 
 二、正式阶段一
   run('revision/round2/rr2_stage1_tau.m');
 
-完整 28 配置：四个基线 + 四种 Halpern 系数 × N/E/R × BF/AF。N 保留 HFA-BF 等旧ID；新增 HFA-E-BF/HFA-R-BF 等。HC六标签同轨迹，28是配置数。
+完整 23 配置：四个基线 + HC一个代表(HC-BF) + HA/HFA/HFB三种动态系数 × N/E/R × BF/AF。N 保留 HFA-BF 等旧ID；E/R 使用 HFA-E-BF/HFA-R-BF 等。HC的其余五个等价标签不再重复运行。
 
-全部方法和类别以 eta=norm(x-max(0,x-gradF))/max(1,norm(x)) <= 1e-6 停机，每个实际完整外层点检查。初始点、KKT计算和日志都计时。所有Halpern在主实验check=0，周期参数不控制停机。正则化xi=1e-30、原始数据尺度、AHALS内层(.1,500)不变。类1–2迭代上限5000，其余1000，共同时间上限60秒。正精度停止和预算/数值异常分别记录。
+全部方法和类别以 eta=norm(x-max(0,x-gradF))/max(1,norm(x)) <= 1e-6 停机，每个实际完整外层点检查。初始点、KKT计算和日志都计时。所有Halpern在主实验check=0，周期参数不控制停机。正则化xi=1e-30、原始数据尺度、AHALS内层(.1,500)不变。所有类别统一外层迭代上限1000；共同时间上限沿用上一版60秒，并非作者本次新指定的参数。正精度停止和预算/数值异常分别记录。
 
-十类20张量×20共同初值×28配置=112000次方法运行；满足KKT可提前终止。新输出：
-  revision/results/reviewer4_kkt_ner_rerun/
-  total_tau_28_configurations/pooled_performance_profile.pdf
+每类10个Instance×每Instance10个不同初值×23配置=2300次方法运行，十类共23000次。对同(class,dataset,start)，所有方法共享相同Y和完全相同的U0；随机运行顺序不改变配对。满足KKT可提前终止。新输出：
+  revision/results/reviewer4_kkt_ner_23_10x10/
+  total_tau_23_configurations/pooled_performance_profile.pdf
 
-主tau表示首次达到共同KKT容差的时间比，失败=Inf；所有方法均失败的问题保留分母，未完成任务另记。N/E/R分面保留完整28配置的时间分母，不重新排名缩小的子集。objective_gap_tau_28_configurations下另外保存原始best-observed目标gap副图，不能称全局最优性证书。
+主tau表示首次达到共同KKT容差的时间比，失败=Inf；所有方法均失败的问题保留分母，未完成任务另记。N/E/R分面保留完整23配置的时间分母，不重新排名缩小的子集。objective_gap_tau_23_configurations下另外保存原始best-observed目标gap副图，不能称全局最优性证书。
 
 第一阶段结束后先看图，不自动选方法、不自动启动median。
 
@@ -36,7 +31,7 @@ lbfgsb_root/tensorlab_root 是实际外部安装路径。已成功编译的 lbfg
 编辑rr2_stage2_median.m的selected_methods、selection_reason、selection_name；名单默认空，数量不限三，不自动补基线。
   run('revision/round2/rr2_stage2_median.m');
 
-默认前六类固定dataset1、20原始共同初值，选m个配置即120m次运行。继承主KKT停止条件、预算和check=0。记录真实因子历史，画原f/e gap和直接残差/KKT/共享排列恢复指标，保留IQR和每位置有效样本数。实际终止后不延拓曲线。诊断记录开销计时，不能替换主tau速度统计。
+默认前六类固定dataset1、10个主实验保存的共同初值，选m个配置即60m次运行。继承主KKT停止条件、预算和check=0。记录真实因子历史，画原f/e gap和直接残差/KKT/共享排列恢复指标，保留IQR和每位置有效样本数。实际终止后不延拓曲线。诊断记录开销计时，不能替换主tau速度统计。
 
 只有另做固定预算诊断时才显式调用：
   rr2_run_median(main_dirs(1:6),selected_methods,new_output_dir,struct('fixed_budget',true));

@@ -4,7 +4,7 @@ function outdirs = rr2_run_median(main_dirs,selected_methods,output_root,options
 % Reruns ONLY dataset 1 using the exact saved Y and U0 from the main batch.
 % Accepted factors are temporarily recorded, then evaluated offline for the
 % original and new median metrics. This is a diagnostic-timing experiment;
-% its times never replace the main 28-configuration performance profile.
+% its times never replace the main 23-configuration performance profile.
 % Default: inherit the parent KKT tolerance and budgets for every method.
 % Explicit options.fixed_budget=true disables accuracy stopping for ALL
 % selected methods in a separate, labelled diagnostic directory.

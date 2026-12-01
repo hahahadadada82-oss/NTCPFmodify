@@ -43,7 +43,7 @@ if any(strcmp(id,{'HC','HA','HFA','HFB'}))
     return;
 end
 error('R4:UnknownMethod', ...
-    'Unknown method "%s". Use r4_method_ids() for the 28 declared configuration IDs.',id);
+    'Unknown method "%s". Use r4_method_ids() for the 23 default configuration IDs.',id);
 end
 
 function spec=complete_halpern(spec)
