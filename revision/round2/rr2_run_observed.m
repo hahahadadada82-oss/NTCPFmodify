@@ -106,7 +106,8 @@ for j=1:cfg.starts
         result.factor_recovery=struct('direction_error',NaN,'weight_error',NaN, ...
             'no_zero_columns',false);
         temporary=[filename,'.partial.mat'];
-        save(temporary,'result','-v7.3'); movefile(temporary,filename,'f');
+        r4_save_result(temporary,result); movefile(temporary,filename,'f');
+        clear result
     end
 end
 r4_analyze(outdir);

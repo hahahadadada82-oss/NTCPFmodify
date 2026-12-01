@@ -1,16 +1,20 @@
-function summary = r4_analyze(outdir,plot_class_medians)
+function [summary,absolute_quality] = r4_analyze(outdir,plot_class_medians)
 % Export raw quality, common-target timing, and performance profiles.
 % Stage one does not run or plot the later selected-method median experiment.
 % The legacy class-wide median display is available only by explicit opt-in.
 % Primary target is the common online KKT tolerance. A separately named
 % objective-gap profile compares the unregularized data fit, never F_xi.
 % Online regularized KKT and data-fit quality answer different questions.
+% The optional second output reuses this pass for the absolute-quality CSV.
+% Only scalar histories and identifiers are retained across result files.
 if nargin<2, plot_class_medians=false; end
 assert(isscalar(plot_class_medians) && (islogical(plot_class_medians) || ...
     (isnumeric(plot_class_medians) && isreal(plot_class_medians) && any(plot_class_medians==[0,1]))), ...
     'plot_class_medians must be scalar true or false.');
 r4_setup();
+analysis_clock=tic;
 manifest=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=manifest.cfg;
+manifest_sha256=rr2_file_sha256(fullfile(outdir,'manifest.mat'));
 assert(isfield(cfg,'profile_target') && any(strcmp(cfg.profile_target,{'kkt','objective_gap'})), ...
     'r4_analyze:Protocol','Use a declared KKT/N/E/R experiment configuration.');
 assert(isfield(cfg,'kkt_target') && isscalar(cfg.kkt_target) && ...
@@ -21,11 +25,14 @@ method_specs=r4_method_specs(cfg.methods,legacy_history);
 files=dir(fullfile(outdir,'runs','*.mat'));
 files=files(~contains({files.name},'.partial.'));
 assert(~isempty(files),'No saved runs in this output directory.');
-runs=cell(numel(files),1); rows=struct([]);
+runs=cell(numel(files),1); rows=struct([]); absolute_rows=struct([]);
+progress_clock=tic;
+fprintf('[analysis] Reading %d saved runs (%.1f MiB on disk) from %s\n', ...
+    numel(files),sum([files.bytes])/1024^2,outdir);
 for k=1:numel(files)
     row=struct();
     loaded=load(fullfile(files(k).folder,files(k).name),'result');
-    r=loaded.result; runs{k}=r;
+    r=loaded.result;
     resolved=r4_method_spec(r.method,legacy_history);
     assert(isfield(r,'method_modification') && strcmp(r.method_modification,resolved.modification) && ...
         isfield(r,'gamma_rule') && strcmp(r.gamma_rule,resolved.gamma_rule), ...
@@ -111,9 +118,34 @@ for k=1:numel(files)
     else
         rows(k,1)=row;
     end
+    absolute_row=rr2_absolute_row(r,cfg,outdir);
+    if k==1
+        absolute_rows=repmat(absolute_row,numel(files),1);
+    else
+        absolute_rows(k,1)=absolute_row;
+    end
+    % Factors, initial points, solver internals and duplicate diagnostics
+    % are needed neither by the profiles nor by the optional median plot.
+    minimal=struct('problem_id',r.problem_id,'method',r.method, ...
+        'class_id',r.class_id,'spec',struct('noise_levels',r.spec.noise_levels));
+    keep_trace={'t','fit','kkt_rel','is_accepted'};
+    minimal.trace=rmfield(r.trace,setdiff(fieldnames(r.trace),keep_trace));
+    runs{k}=minimal;
+    clear loaded r;
+    if k==1 || mod(k,100)==0 || k==numel(files) || toc(progress_clock)>=5
+        fprintf('[analysis] Read %d/%d runs (%.1f s).\n',k,numel(files),toc(analysis_clock));
+        progress_clock=tic;
+    end
 end
 summary=struct2table(rows);
+absolute_quality=struct2table(absolute_rows);
+absolute_quality.Properties.UserData=struct('source_directory',outdir, ...
+    'manifest_sha256',manifest_sha256, ...
+    'run_files',struct('name',{files.name},'bytes',num2cell([files.bytes]), ...
+    'datenum',num2cell([files.datenum])));
+clear rows absolute_rows;
 writetable(summary,fullfile(outdir,'quality_by_run.csv'));
+fprintf('[analysis] Building paired targets and summary tables.\n');
 methods=cfg.methods;
 ids=unique(cellfun(@(r) r.problem_id,runs,'UniformOutput',false));
 complete=false(size(ids)); missing=struct([]);
@@ -202,8 +234,16 @@ for k=1:numel(runs)
 end
 write_profile(gap_profile,outdir,'objective_gap_profile','time_to_objective_gap_target.csv',legacy_history);
 write_profile(kkt_profile,outdir,'kkt_profile','time_to_kkt_target.csv',legacy_history);
-if strcmp(cfg.profile_target,'kkt'), primary=kkt_profile; else, primary=gap_profile; end
-write_profile(primary,outdir,'performance_profile','time_to_common_target.csv',legacy_history);
+if strcmp(cfg.profile_target,'kkt')
+    primary_basename='kkt_profile'; primary_csv='time_to_kkt_target.csv';
+else
+    primary_basename='objective_gap_profile'; primary_csv='time_to_objective_gap_target.csv';
+end
+% The primary profile is exactly one of the two profiles already exported.
+% Retain its established filenames without rendering the same figure twice.
+copyfile(fullfile(outdir,[primary_basename,'.mat']),fullfile(outdir,'performance_profile.mat'),'f');
+copyfile(fullfile(outdir,[primary_basename,'.pdf']),fullfile(outdir,'performance_profile.pdf'),'f');
+copyfile(fullfile(outdir,primary_csv),fullfile(outdir,'time_to_common_target.csv'),'f');
 % Report spread as well as a median: aggregate final quality by class/method.
 aggregates=struct([]); a=0;
 summary=paired_summary;
@@ -245,7 +285,7 @@ for c=reshape(classes,1,[])
     if plot_class_medians, median_plot(runs,methods,c,cfg,outdir); end
 end
 writetable(struct2table(aggregates),fullfile(outdir,'quality_summary.csv'));
-fprintf('Wrote quality tables and profiles to %s\n',outdir);
+fprintf('[analysis] Wrote quality tables and profiles to %s (%.1f s).\n',outdir,toc(analysis_clock));
 end
 
 function median_plot(runs,methods,class_id,cfg,outdir)
@@ -332,6 +372,7 @@ q=v(lo)+(x-lo)*(v(hi)-v(lo));
 end
 
 function write_profile(profile,outdir,basename,csvname,legacy_history)
+fprintf('[analysis] Exporting %s tables and PDF.\n',basename);
 [profile.tau,profile.rho,profile.ratios]=r4_performance_profile(profile.costs);
 profile.success_definition='First online accepted-point target hit within the common wall-clock budget; no hit is Inf.';
 if strcmp(profile.profile_target,'objective_gap')

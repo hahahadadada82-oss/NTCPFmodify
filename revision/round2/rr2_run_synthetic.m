@@ -38,7 +38,8 @@ for k=1:numel(class_ids)
         class_ids(k),count,count*cfg.max_time/3600);
     outdirs{k}=run_reviewer4(cfg);
     configs{k}=cfg;
-    r4_analyze(outdirs{k});
-    rr2_export_absolute(outdirs{k},fullfile(outdirs{k},'absolute_quality_by_run.csv'));
+    [~,absolute_quality]=r4_analyze(outdirs{k});
+    rr2_export_absolute(outdirs{k},fullfile(outdirs{k},'absolute_quality_by_run.csv'),absolute_quality);
+    clear absolute_quality;
 end
 end

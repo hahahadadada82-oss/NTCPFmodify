@@ -11,6 +11,8 @@ assert(any(strcmp(profile_kind,{'primary','kkt','objective_gap'})), ...
     'Choose primary, kkt, or objective_gap.');
 if ischar(outdirs) || isstring(outdirs), outdirs=cellstr(outdirs); end
 assert(~isempty(outdirs),'Supply at least one analyzed directory.');
+pool_clock=tic;
+fprintf('[pool] Combining %d class directories for %s profiles.\n',numel(outdirs),profile_kind);
 if ~exist(output_dir,'dir'), mkdir(output_dir); end
 same_fields={'methods','datasets','starts','seed','xi','normalize_data', ...
     'max_time','inner_iters','inner_tolerance','check_interval','history', ...
@@ -130,9 +132,11 @@ for modification={'N','E','R'}
         fullfile(output_dir,['pooled_performance_profile_',modification{1},'.pdf']), ...
         ['; ',modification{1},' panel (full-set time ratios)']);
 end
+fprintf('[pool] Wrote profiles to %s (%.1f s).\n',output_dir,toc(pool_clock));
 end
 
 function draw_profile(pooled,method_styles,included,filename,suffix)
+fprintf('[pool] Exporting PDF: %s\n',filename);
 methods=pooled.methods; tau=pooled.tau; rho=pooled.rho;
 height=14+0.35*max(0,numel(included)-12);
 fig=figure('Color','w','Visible','off','Units','centimeters','Position',[2,2,20,height]);

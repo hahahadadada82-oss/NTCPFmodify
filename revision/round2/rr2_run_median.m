@@ -159,8 +159,9 @@ for c=1:numel(main_dirs)
             result.experiment_role='selected_method_median_diagnostic';
             result=rr2_trace_metrics(result,problem,data.Utrue);
             temporary=[output_file,'.partial.mat'];
-            save(temporary,'result','-v7.3');
+            r4_save_result(temporary,result);
             movefile(temporary,output_file,'f');
+            clear result
         end
     end
     rr2_export_absolute(outdir,fullfile(outdir,'absolute_quality_by_run.csv'));

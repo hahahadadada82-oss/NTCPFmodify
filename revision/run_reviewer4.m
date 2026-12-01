@@ -108,11 +108,12 @@ for c=1:numel(cfg.cases)
                 result.factor_recovery=r4_factor_error(result.factors,Utrue);
                 % Atomic replacement: interrupted writes never look complete.
                 temporary=[filename,'.partial.mat'];
-                save(temporary,'result','-v7.3');
+                r4_save_result(temporary,result);
                 movefile(temporary,filename,'f');
+                clear result
             end
         end
     end
 end
-fprintf('Saved paired runs to %s\n',outdir);
+fprintf('Solver runs saved to %s\nAnalysis follows; solver-result saving is complete.\n',outdir);
 end
