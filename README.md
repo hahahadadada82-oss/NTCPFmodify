@@ -10,6 +10,7 @@ MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, 
 - [环境与依赖路径入口](requirements.m)
 - [第一阶段：23 个配置的统一 KKT tau-plot](revision/round2/rr2_stage1_tau.m)
 - [第二阶段：手工选择方法后的 median 实验](revision/round2/rr2_stage2_median.m)
+- [复用旧 Y / X_true / initialset 的 median 调用说明](legacy_instance_median_zh.md)
 - [全部辅助脚本及详细说明](revision/round2/)
 
 在 MATLAB 中切换到仓库根目录。先打开 `requirements.m`，必要时填写
@@ -47,6 +48,25 @@ MATLAB 数值实验仍需在作者的实验环境运行。
 正在运行的旧进程不会自动改名；已有批次可继续使用对应的旧代码和旧目录。
 更新后的显式 N 批次使用上述 `_explicitN` 新目录，旧结果保持原样。
 不要修改已有 `manifest` 或 `source_signature` 来强行续写旧批次；本轮不提供结果迁移。
+
+## 直接复用旧 instance 运行 median
+
+如果已有 `Y.mat`、`X_true.mat` 和 `initialset.mat`，可以使用原来的观测张量、
+真实因子和初始点，按当前 KKT / N/E/R 算法重新运行手动选定的方法。
+打开根目录 [legacy_instance_median_example.m](legacy_instance_median_example.m)，
+填写 `instance_dir`、`selected_methods` 和新的 `outdir`，然后运行：
+
+```matlab
+run('requirements.m');
+run('legacy_instance_median_example.m');
+```
+
+该入口独立生成 median 结果，无需先建立新版 stage-one 结果目录。
+它保留旧数据，自动从实际数组读取尺寸和秩，并使用指定的旧初始点。
+默认 `start_indices=[]` 使用文件中的全部初始点；如要使用原顺序中的前 10 个，
+设置 `start_indices=1:10`。若旧初值含负元素，默认统一取非负投影并记录改动，
+然后将同一个可行初值交给所有方法。完整参数、输出图和终点质量判读见
+[旧 instance median 说明](legacy_instance_median_zh.md)。
 
 ## Archived example setup (optional)
 
