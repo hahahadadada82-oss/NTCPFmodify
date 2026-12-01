@@ -11,7 +11,7 @@
 % per paired trial, and its saved curve is reused in all N/E/R panels.
 helper=fileparts(mfilename('fullpath'));
 repo=fileparts(fileparts(helper));
-outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS');
+outroot=fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01');
 class_ids=1:10; % Edit this list to run a specified subset of the ten classes.
 
 addpath(fullfile(repo,'revision'));
@@ -28,7 +28,7 @@ mainopts.datasets=10; mainopts.starts=10;
 mainopts.seed=35512;
 mainopts.max_iters=1000;
 mainopts.max_time=60; % Retained per-run time ceiling; also stops a run early.
-mainopts.inner_tolerance=0.1; mainopts.inner_iters=500; % Original squared-update delta.
+mainopts.inner_tolerance=0.1; mainopts.inner_iters=500; % Paper norm ratio; squared internally.
 mainopts.check_interval=5; % Interface/logging parameter; check=0 disables all acceptance checks.
 mainopts.halpern_safeguard=false;
 mainopts.trace_objective=true;

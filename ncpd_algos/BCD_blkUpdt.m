@@ -2,8 +2,9 @@ function A = BCD_blkUpdt( xi, A, Q, P, itermax)
 % This code is written by Andersen Man Shun Ang.
 % Perform a block update on block A for BCD and herBCD
 % Ridge correction: solve 0.5*||M-A*K'||_F^2 + 0.5*xi*||A||_F^2.
-% Preserve the original five-input interface, cyclic order, and squared
-% update stopping rule. P=M*K and Q=K'*K do NOT contain xi.
+% Preserve the five-input interface and cyclic coordinate updates. Inner
+% stopping follows Gillis--Glineur (2012), Eq. (3.2)/Algorithm 3, with a
+% Frobenius-norm ratio of 0.1. P=M*K and Q=K'*K do NOT contain xi.
 % === INPATS ==============================================================
 % A        : the block variable 
 % Q,P      : coefficients used for updating A
@@ -44,15 +45,15 @@ function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
       V = alpha*V; 
     end
     
-    % Stopping condition depending on evolution of the iterate V : 
-    % Stop when the accumulated SQUARED change is below delta times the
-    % first sweep's squared change (or the original iteration cap is met).
-    % where V^{k} is the kth iterate. 
-    delta = 0.1; % inner loop stopping criterion for A-HALS. 
-    eps0  = 0; 
-    i     = 1; % iteration counter
-    eps   = 1; 
-    while eps >= delta*eps0 && i <= maxiter %Maximum number of iterations
+    % Gillis--Glineur (2012), Eq. (3.2) and Algorithm 3:
+    % ||V^i-V^(i-1)||_F <= delta*||V^1-V^0||_F, delta=0.1.
+    % Each row is updated once per sweep, so nodelta accumulates its squared
+    % Frobenius change. Compare with delta^2 (=0.01), not delta.
+    % maxiter remains the caller's cap (500 in the formal experiments),
+    % rather than the paper's cost-based floor(1+alpha*rho) cap.
+    delta = 0.1; % Relative Frobenius-norm threshold, not a squared ratio.
+    eps0  = 0;
+    for i = 1:maxiter
     nodelta = 0; 
       for k = 1 : r
         curvature = UtU(k,k)+xi;
@@ -73,7 +74,9 @@ function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
         % it after minimization, which could increase the ridge objective.
       end
       if (i==1)   eps0 = nodelta; end
-      eps = nodelta; 
-    i = i + 1; 
+      % Inclusive stopping also exits after the first sweep if eps0==0.
+      if nodelta <= delta^2*eps0
+          break;
+      end
     end
 end%EOF

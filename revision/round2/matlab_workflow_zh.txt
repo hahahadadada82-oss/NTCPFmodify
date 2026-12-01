@@ -1,8 +1,8 @@
 Reviewer 4：图表对应与补充实验（2026-12-01）
 
-本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。BCD_blkUpdt保留五参数单输出与原平方更新量停止规则；坐标分子补-xi*V匹配ridge目标，允许零边界解，xi=0零曲率平坦列保留。inner_tolerance=.1是平方更新量比例，不是范数比.1，其他值报错；inner_iters=500为上限。
-本批次使用 reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS 目录，stage2读取同一目录。此前内核版本的结果保留，不能与本版本混写或池化；不修改已有 manifest/source_signature 强行续写。
-求解、接受/回退及KKT统一针对 F_xi=f_data+xi/2*sum||U||²；评价终点拟合质量和objective-gap副图使用未正则化f_data。内核版本ridge_ahals_squared_update_v1，内层停止规则original_squared_update_ratio_v1。公式匹配不自动构成外层收敛性认证；历史分析不能替代对定理全部条件的核对。
+本文件补充当前 README_zh.md 的两阶段流程。当前规则：23配置（HC 仅运行 HC-N-BF 一个代表）、每类 10 个 instances×每实例 10 个共同初值、统一 max_iters=1000、inner_tolerance=0.1（inner_iters=500）、逐实际外层点统一KKT<=1e-6、gamma版本previous_correction_budget_v1、主实验check=0。BCD_blkUpdt保留五参数单输出和ridge坐标公式，内层停止采用文献范数比：||A^m-A^(m-1)||_F <= .1||A^1-A^0||_F。包含等号，首轮零更新即退出；平方量实现的阈值是.01而不是.1。inner_tolerance固定.1，其他值报错；inner_iters=500为实验固定上限，未复制论文按成本设置的上限。
+本批次使用 reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01 目录，stage2读取同一目录。此前内核版本的结果保留，不能与本版本混写或池化；不修改已有 manifest/source_signature 强行续写。
+求解、接受/回退及KKT统一针对 F_xi=f_data+xi/2*sum||U||²；评价终点拟合质量和objective-gap副图使用未正则化f_data。内核版本ridge_ahals_norm_update_v1，内层停止规则ahals_norm_update_ratio_v1。公式匹配不自动构成外层收敛性认证；历史分析不能替代对定理全部条件的核对。
 
 常规入口（MATLAB 当前目录为仓库根目录）：
   run('requirements.m');
@@ -17,14 +17,14 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 原TableIII机制效果：check=0主记录没有参考窗口/回退事件，不能把“没执行检查”当零失败。若做周期保护组，另设halpern_safeguard=true，每步KKT仍检查；r4_paired_ablation为独立等sweep下降诊断，不能混作主计时。
 
-原TableIV内迭代：当前ridge坐标修复保留原内层停止规则，先前严格(1e-4,1000)的容差消融停用。不能填写未执行的新表结果；正式内层保留固定平方更新量比例.1和500次上限。更严格一阶精度使用独立外层KKT实验。
+原TableIV内迭代：当前采用Gillis–Glineur文献范数比停止条件，先前严格(1e-4,1000)的容差消融不属于本协议。不能填写未执行的新表结果；正式内层范数比.1、平方量阈值.01、固定500次上限。更严格一阶精度使用独立外层KKT实验。
 
 原Fig.10–12：真实数据准备和调用见第四节；仍需要作者提供原数据/预处理。f(k)-f_min及e(k)-e_min只说明相对观察进展，必须配合不平移的残差、KKT和恢复指标。
 
 二、补充实验共同初始化
 
 完成stage1且人工确定selected_methods后：
-  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS','main_index.mat'));
+  index=load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01','main_index.mat'));
   main_dirs=index.main_dirs; mainopts=index.mainopts; outroot=index.outroot;
   optional_root=fullfile(outroot,'optional_selected');
   if ~isfolder(optional_root), mkdir(optional_root); end
@@ -55,8 +55,8 @@ Reviewer 4：图表对应与补充实验（2026-12-01）
 
 保持50^3、rank5、无观测噪声、xi、数据尺度和统一KKT规则。c=.8用Class1前5张量作参照。不同c保留相同生成随机种子但幅度缩放后的U0不一定逐项相同；每个问题内部的方法共享完全相同U0。统计实际余弦mean/min/max，c是生成目标平均值，不保证每对列严格相等。不同c复用problem_id，因此不能把这些组与Class1混成同一pool。
 
-3.2 保留原平方更新量停止规则
-不再运行或提供修改inner_tolerance的调用。该字段必须为0.1，对应保留的原平方更新量比例；当前ridge列更新允许真实零边界解，不保留强制零列复活。正式inner_iters=500；下面严格精度组只改外层KKT和共同预算。
+3.2 文献范数比停止规则
+inner_tolerance固定为0.1，采用Gillis–Glineur §3.2式(3.2)、Algorithm 3的动态停止条件：更新Frobenius范数不超过首轮的0.1时停止，包含等号与首轮零更新退出；平方实现用0.01。文献来源及固定500上限与论文成本上限的区别见revision/README.md的Inner AHALS stopping rule。ridge列公式、零边界处理保持；下面严格精度组只改外层KKT和共同预算。
 
 3.3 无噪声更严格KKT
   accuracy=mainopts; accuracy.methods=selected_methods;

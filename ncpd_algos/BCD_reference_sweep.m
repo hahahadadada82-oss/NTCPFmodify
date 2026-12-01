@@ -1,8 +1,8 @@
 function [U,V,W,cache,info] = BCD_reference_sweep(Y_mode,U,V,W,xi,inneritermax,first_cache)
 % Fixed reference: one cyclic ridge-HALS column sweep in EACH factor.
 % Each coordinate is minimized with the same xi as the global objective.
-% An entire factor NNLS is not claimed to be solved exactly. The original
-% inner loop structure and squared-change stopping rule are retained.
+% An entire factor NNLS is not claimed to be solved exactly. The same
+% paper-norm-rule kernel is called with a fixed one-sweep cap here.
 % The legacy inneritermax argument is accepted but intentionally not used.
 % Optional cache is valid for any last factor with THESE returned U and V.
 
@@ -26,5 +26,5 @@ info.reused_mttkrp = double(reused);
 info.sweeps = 3;
 info.column_updates = 3*size(U,2);
 info.fixed_one_pass = true;
-info.inner_solver = 'ridge_ahals_squared_update_v1';
+info.inner_solver = 'ridge_ahals_norm_update_v1';
 end

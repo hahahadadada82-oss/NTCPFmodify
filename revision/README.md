@@ -16,7 +16,7 @@ run('revision/round2/rr2_stage1_tau.m');
 
 requirements.m collects project and external-package paths in one place, detects existing packages and the compiled MEX, and reuses an existing lbfgsb_wrapper. If paths are missing, follow its instructions and edit the two root settings; no manual addpath list is needed for the normal workflow. Manual path setup remains available in the Chinese workflow. Optional small numerical checks can be run with r4_preflight(true) before the formal batch.
 
-The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS. Stage 2 reads the same root. This batch uses a ridge-consistent AHALS update while retaining the original squared-update stopping rule. Results from earlier kernel versions remain in their original directories and must not be appended to or pooled with this batch. Do not edit an existing manifest or source_signature to force a resume. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
+The default output is revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01. Stage 2 reads the same root. This batch uses a ridge-consistent AHALS update with the paper's norm-update stopping rule. Results from earlier kernel versions remain in their original directories and must not be appended to or pooled with this batch. Do not edit an existing manifest or source_signature to force a resume. Stage 1 does not select methods or start Stage 2. Stage 2 has an empty default selection.
 
 ## Common objective and stopping rule
 
@@ -28,7 +28,7 @@ F_\xi(U)=f(U)+\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2
 +\tfrac{\xi}{2}\sum_n\|U^{(n)}\|_F^2,\qquad U^{(n)}\ge0.
 \]
 
-`BCD_blkUpdt` keeps the original five-input, one-output structure and squared-update stopping test. The coordinate numerator includes `-xi*V`, so each nonnegative column update solves its ridge quadratic with the other columns fixed. Forced revival of zero columns is removed to allow boundary optima; with `xi=0`, a zero-curvature flat column is retained. A finite inner loop is still an approximate solve of the whole factor block. Kernel metadata is `ridge_ahals_squared_update_v1`, and the stopping-rule metadata is `original_squared_update_ratio_v1`. This formula correction does not automatically certify the convergence assumptions of the outer framework.
+`BCD_blkUpdt` keeps the five-input, one-output structure and the ridge coordinate formula. The coordinate numerator includes `-xi*V`, so each nonnegative column update solves its ridge quadratic with the other columns fixed. Forced revival of zero columns is removed to allow boundary optima; with `xi=0`, a zero-curvature flat column is retained. A finite inner loop is still an approximate solve of the whole factor block. Kernel metadata is `ridge_ahals_norm_update_v1`, and the stopping-rule metadata is `ahals_norm_update_ratio_v1`. Formula consistency and the inner stopping test do not automatically certify the convergence assumptions of the outer framework.
 
 Endpoint fit quality, relative residuals and the objective-gap quality profile use the unregularized `f_data = 0.5*||Y-CP(U)||_F^2`. `F_xi` remains recorded for the actual optimization objective. KKT residuals always use `grad(F_xi)`, including when fit quality is displayed without regularization.
 
@@ -91,9 +91,21 @@ The L-BFGS-B and Tensorlab adapters build the common residual from gradients alr
 
 Runtime includes initialization, online KKT, callbacks, logging and actual final processing. Independent final direct-residual validation is reported separately as validation_time; its measurements do not replace earlier trace entries or create a fictitious within-budget KKT hit. Source timestamps, work counters and actual termination reasons must be retained.
 
+## Inner AHALS stopping rule
+
+For one factor-block solve, let `A^0` be its incoming factor and `A^m` the factor after inner sweep m. The adopted dynamic criterion is
+
+\[
+\|A^m-A^{m-1}\|_F\le 0.1\,\|A^1-A^0\|_F.
+\]
+
+This is the norm criterion in N. Gillis and F. Glineur, *Accelerated Multiplicative Updates and Hierarchical ALS Algorithms for Nonnegative Matrix Factorization*, Neural Computation 24(4), 1085–1105 (2012), §3.2, Eq. (3.2), and Algorithm 3 ([author manuscript](https://arxiv.org/pdf/1107.5194); [DOI](https://doi.org/10.1162/NECO_a_00256)). Equality stops the inner loop, and a zero first-sweep change stops after that first sweep. A squared-norm implementation compares with `0.01` times the first squared change, not `0.1`.
+
+The experiment keeps its fixed `inner_iters=500` cap. Algorithm 3 also uses a cost-based cap `floor(1+alpha*rho_W)`; that separate cap is not copied here. Thus the dynamic stopping criterion is adopted, without claiming a reproduction of the paper's complete algorithm. The current ridge CP objective is retained.
+
 ## Data protocol
 
-r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Here 0.1 records the retained original stopping rule: its accumulated squared update `eps` is compared with `0.1*eps0`. It is not a relative Frobenius-norm threshold of 0.1. The outer compatibility field must remain 0.1; other values raise an error. `inner_iters=500` remains its iteration cap. Observation noise is controlled by noise_levels, independently of xi.
+r4_config is the computational template. rr2_config('legacy-paper',...) restores xi=1e-30 and unnormalized original data scale; non-smoke inner settings are (inner_tolerance,inner_iters)=(0.1,500). Here 0.1 is the Frobenius-norm ratio in the preceding criterion; its squared implementation uses 0.01. The outer compatibility field must remain 0.1; other values raise an error. `inner_iters=500` remains the fixed experiment cap. Observation noise is controlled by noise_levels, independently of xi.
 
 The formal batch is ten classes x ten tensor instances x ten starts per instance x twenty-three configurations = 23,000 solver runs. Each class contains 100 paired problems and 2,300 solver runs. For a given (class, instance, start), every method receives the same tensor and the exact same initial factor tuple. The ten starts differ within each instance; randomized method execution order does not alter these pairings. Every class uses max_iters=1000, inner_tolerance=0.1, inner_iters=500, and stop_tolerance=kkt_target=1e-6. Source signatures and configuration signatures prevent resume into a different implementation.
 
@@ -113,7 +125,7 @@ The KKT target is cfg.kkt_target, default 1e-6. A missing hit is Inf. Initial st
 
 The secondary quality target is b+gap_fraction*max(f0-b,1e-14), where b is the best within-budget unregularized `f_data` observation over the full comparison for the same tensor and initialization. It does not use `F_xi`, is not a known global minimum, and need not be attained at a KKT-stationary point. A problem without observable progress remains explicitly flagged.
 
-New quality profiles record `gap_metric='unregularized_data_fit_half_squared_v1'`. An old `F_xi` gap profile cannot be relabelled as this metric. Reanalysis of retained raw traces can change a historical batch's plotting metric, but cannot turn an earlier kernel's runs into results for the current ridge/squared-update implementation.
+New quality profiles record `gap_metric='unregularized_data_fit_half_squared_v1'`. An old `F_xi` gap profile cannot be relabelled as this metric. Reanalysis of retained raw traces can change a historical batch's plotting metric, but cannot turn an earlier kernel's runs into results for the current ridge/norm-update implementation.
 
 rr2_pool_profiles requires matching stopping/gamma/acceptance/objective protocols and the same KKT tolerance. Its N/E/R panel PDFs only split the display: all ratios and denominators remain those of the full 23-configuration comparison. No artificial terminal rho=1 is added.
 
@@ -136,11 +148,11 @@ See [baselines/README.md](baselines/README.md) for install commands and interfac
 
 r4_check_modifications tests gamma and reference/base semantics. r4_check_stopping checks shared KKT and actual solver integration. r4_check_profiles verifies that rejected trials, over-budget points and untimed final diagnostics do not produce target hits, and that all-failed problems remain in the denominator. r4_preflight(true) runs the supported checks as one preflight; false covers only the internal configurations. These checks are not performance measurements.
 
-`r4_check_regularized_ahals` is the current kernel check for the ridge column update and retained squared-update stopping semantics. `r4_check_original_ahals` remains only as a compatibility forwarder; its name does not claim byte identity with the historical kernel. The check must be executed in the experiment's MATLAB environment, and is not a proof of the full Halpern framework.
+`r4_check_regularized_ahals` is the current kernel check for the ridge column update and norm-update stopping semantics, including a distinguishing third-sweep norm example and a two-sweep cap case. `r4_check_original_ahals` remains only as a compatibility forwarder; its name does not claim byte identity with the historical kernel. The check must be executed in the experiment's MATLAB environment, and is not a proof of the full Halpern framework.
 
 ## Supplemental studies and manuscript material
 
-The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter outer KKT accuracy, noiseless accuracy, periodic protection and prepared real data. The earlier `inner_tolerance=1e-4` experiment is disabled because the original squared-update stopping parameter remains fixed at 0.1. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
+The [Chinese workflow](round2/README_zh.md) gives separate calls for stricter outer KKT accuracy, noiseless accuracy, periodic protection and prepared real data. The earlier `inner_tolerance=1e-4` experiment is not part of the current fixed norm-ratio 0.1 protocol. The detailed figure/data notes are in round2/matlab_workflow_zh.txt. Neither stage launcher automatically starts these studies.
 
 The older files in manuscript/ are discussion drafts. Their old E/R-removal and change-based stopping passages are superseded by this revision and must be updated before use. This code change does not automatically replace the author's selected convergence proof.
 

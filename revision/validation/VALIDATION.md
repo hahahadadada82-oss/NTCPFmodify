@@ -1,11 +1,16 @@
 # Validation record
 
-> **Current scope, 2026-12-01: ridge AHALS with the original squared-update
+> **Current scope, 2026-12-01: ridge AHALS with the paper's norm-update
 > stopping rule.** The current `BCD_blkUpdt` retains the five-input, one-output
-> structure and fixed squared-update ratio 0.1, adds the ridge numerator term
-> `-xi*V`, permits zero boundary solutions and retains flat zero-curvature
-> columns when `xi=0`. Its version is `ridge_ahals_squared_update_v1` with
-> stopping rule `original_squared_update_ratio_v1`; it is not byte-identical
+> structure and ridge coordinate formula, and adopts the Frobenius-norm ratio
+> <= 0.1 to the first inner update (squared threshold 0.01). Equality stops;
+> a zero first-sweep change exits immediately. The formal experiments retain
+> their fixed cap of 500, rather than the paper's cost-based cap; smoke and
+> reference calls keep their separately declared caps. See the criterion and Gillis–Glineur
+> §3.2/Algorithm 3 citation in [the current README](../README.md#inner-ahals-stopping-rule).
+> Zero boundary solutions remain permitted, and flat zero-curvature columns
+> are retained when `xi=0`. Its version is `ridge_ahals_norm_update_v1` with
+> stopping rule `ahals_norm_update_ratio_v1`; it is not byte-identical
 > to the historical denominator-only kernel. All optimization, acceptance and
 > KKT stopping use `F_xi`, while fit-quality evaluation uses unregularized
 > `f_data`. The earlier validation records below concern their stated source

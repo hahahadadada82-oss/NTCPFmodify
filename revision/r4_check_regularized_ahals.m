@@ -1,7 +1,7 @@
 function report = r4_check_regularized_ahals()
 %R4_CHECK_REGULARIZED_AHALS Independent checks for the clarified ridge target.
 % Checks the exact nonnegative ridge coordinate solution while preserving
-% the five-input/one-output API and original delta=.1 SQUARED-change rule.
+% the five-input/one-output API and the paper's relative norm threshold .1.
 % Closed-form minimizers and a direct residual gradient supply the oracles;
 % no measured inner-loop sweep count or whole-block exactness is presumed.
 root=r4_setup();
@@ -29,13 +29,19 @@ assert(boundary_answer(1)==0 && abs(boundary_answer(2)-2)<1e-12, ...
 
 % The unregularized quadratic has minimizer [1,1]. From [.8,1.1],
 % Gauss-Seidel changes shrink in norm by 1/4 per sweep. Its first two
-% iterates are [.95,1.025] and [.9875,1.00625]; the second squared change
-% is 1/16 of the first. delta=.1 therefore stops at the second sweep.
-% Replacing this with a norm-ratio .1 test would incorrectly take a third.
+% iterates are [.95,1.025] and [.9875,1.00625]. The second norm change is
+% 1/4 of the first, so the paper's norm-ratio .1 test must continue. The
+% third norm change is 1/16 of the first, and it must stop at sweep three.
+% The previous squared-ratio .1 rule incorrectly stopped at sweep two.
 Q=[1,0.5;0.5,1]; P=[1.5,1.5];
 threshold_answer=BCD_blkUpdt(0,[0.8,1.1],Q,P,20);
-assert(norm(threshold_answer-[0.9875,1.00625],Inf)<1e-12, ...
-    'The original squared-change stopping convention no longer stops at sweep two.');
+assert(norm(threshold_answer-[0.996875,1.0015625],Inf)<1e-12, ...
+    'The paper norm-ratio stopping criterion must stop at sweep three.');
+% The caller's cap is separate from the dynamic stopping rule: with a cap
+% of two this example returns its second iterate before the norm test passes.
+capped_answer=BCD_blkUpdt(0,[0.8,1.1],Q,P,2);
+assert(norm(capped_answer-[0.9875,1.00625],Inf)<1e-12, ...
+    'The AHALS inner iteration cap was not respected.');
 
 % A coupled, nonnegative data example with a known active-set solution.
 % For F(A)=||M-A*K'||^2/2 + .5*||A||^2/2, the Hessian is
@@ -67,7 +73,8 @@ assert(all(isfinite(flat_answer)) && all(flat_answer>=0) && abs(flat_answer(2)-2
 report=struct('passed',true,'objective','half_squared_data_fit_plus_ridge', ...
     'scalar_answer',scalar_answer,'ridge_optimum_preserved',true, ...
     'boundary_answer',boundary_answer,'boundary_zero_preserved',true, ...
-    'threshold_answer',threshold_answer,'squared_change_rule_preserved',true, ...
+    'threshold_answer',threshold_answer,'paper_norm_change_rule',true, ...
+    'capped_answer',capped_answer,'inner_cap_preserved',true, ...
     'coupled_answer',coupled_answer,'coupled_kkt_residual',kkt_residual, ...
     'coupled_initial_objective',initial_objective,'coupled_final_objective',final_objective, ...
     'flat_answer',flat_answer,'five_input_one_output_interface',true);

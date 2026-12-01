@@ -71,7 +71,7 @@ instance_dir = fullfile(repo,'ncpd_algos','result_instances', ...
     'highdim_c0.1_R5_noise');
 selected_methods = {}; % 必须填写，例如 {'HFA-N-BF','HFB-R-AF','HER'}
 outdir = fullfile(repo,'revision','results','legacy_instance_median', ...
-    'highdim_c0.1_R5_noise','manual_selection_ridgeAHALS_01');
+    'highdim_c0.1_R5_noise','manual_selection_ridgeAHALS_norm01_01');
 
 opts = struct();
 opts.start_indices = [];       % 全部旧初值；1:10 表示前 10 个
@@ -79,7 +79,7 @@ opts.project_initials = true;  % 负初值统一取 max(U0,0)，并保存改动�
 opts.max_iters = 1000;
 opts.max_time = 60;            % 每个方法、每个初始点的共同时间上限，单位秒
 opts.inner_iters = 500;
-opts.inner_tolerance = 0.1;    % 原AHALS固定的平方更新量比例，不是范数比
+opts.inner_tolerance = 0.1;    % 文献A-HALS范数比；平方实现使用0.01
 opts.stop_tolerance = 1e-6;    % 每个实际外层点统一检查 KKT
 opts.xi = 1e-30;               % 正则化系数；与实例中的观测噪声分开
 opts.halpern_safeguard = false; % check=0，接受每步 Halpern 加速
@@ -100,12 +100,19 @@ disp(plots.directory);
 对于每个选中的初始点，所有方法使用同一个 `Y` 和同一组可行初始因子。
 随机方法运行顺序不改变这种配对关系。
 
-当前内层 `BCD_blkUpdt` 保留五参数、单输出结构以及原平方更新量停止规则，
-坐标分子补上 `-xi*V` 以匹配 ridge 二次子问题，并允许真实零边界解；`xi=0` 时
-零曲率平坦列保留。版本为 `ridge_ahals_squared_update_v1`，内层停止规则为
-`original_squared_update_ratio_v1`。这不是将内层停止改为范数比 0.1 的重写。
-`inner_tolerance=0.1` 保持固定，其他值报错；`inner_iters=500` 仍为内层上限。
-外层逐步 KKT、当前 N/E/R 规则和 `check=0` 保持。
+当前内层 `BCD_blkUpdt` 保留五参数、单输出结构和 ridge 坐标公式，允许真实零
+边界解；`xi=0` 时零曲率平坦列保留。本次按作者要求采用文献 A-HALS 范数比：
+
+\[
+\|A^m-A^{m-1}\|_F\le0.1\|A^1-A^0\|_F.
+\]
+
+等号也停止，首轮零更新时第一轮后退出；平方实现比较阈值 `0.01`。来源为
+Gillis–Glineur §3.2、Algorithm 3，见 [内层规则与文献](revision/README.md#inner-ahals-stopping-rule)。
+版本为 `ridge_ahals_norm_update_v1`，停止规则为 `ahals_norm_update_ratio_v1`。
+`inner_tolerance=0.1` 固定，其他值报错；`inner_iters=500` 保持固定上限，没有
+照搬论文按计算成本设置的上限，不称为完整复现原论文算法。外层逐步 KKT、
+当前 N/E/R 规则、ridge 公式和 `check=0` 保持。
 
 求解、接受/回退及 KKT 针对 `F_xi=f_data+xi/2*sum||U||²`；评价解的拟合质量用
 未正则化 `f_data`，另行记录 `F_xi`。公式匹配不自动构成外层收敛性认证。
@@ -238,11 +245,11 @@ KKT 达标子集；`distribution_scope`、`distribution_denominator` 和
 ## 7. 继续运行与来源记录
 
 相同 `outdir` 下只允许在数据、选择、配置和实现均一致时继续未完成的运行。
-更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_ridgeAHALS_02`。
+更换方法名单、旧初值索引或数值参数时使用新的 `outdir`，例如 `manual_selection_ridgeAHALS_norm01_02`。
 新增入口记录自己的文件哈希、三个输入文件的哈希和当前求解器源签名。
 原 stage-one / stage-two 的签名检查保持原样。
 
-当前旧 instance 示例使用 `manual_selection_ridgeAHALS_01` 新目录，记录 ridge 列更新
-与原平方更新量停止规则的组合版本。之前内核版本的运行保留在其原目录，不能与本次运行混写
+当前旧 instance 示例使用 `manual_selection_ridgeAHALS_norm01_01` 新目录，记录 ridge 列更新
+与文献范数比停止条件的组合版本。之前内核版本的运行保留在其原目录，不能与本次运行混写
 或合并，也不能改旧 manifest 强行续写。旧 instance 的数据仍可复用；新增指标
 来自本次真实保存的迭代点，旧算法曲线不会被改名作为当前结果。

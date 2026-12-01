@@ -71,7 +71,7 @@ for i=1:itermax
                 base_mttkrp=base_mttkrp+1;
             end
             previous_block=base_point{block};
-            % Use the same ridge coordinate update and original squared-change
+            % Use the same ridge coordinate update and paper norm-change
             % inner stopping rule as AHALS and the Halpern variants.
             base_point{block}=BCD_blkUpdt(xi,previous_block,Q,P,inneritermax);
             base_block_calls=base_block_calls+1;
@@ -188,8 +188,8 @@ out.total_mttkrp=initialization_mttkrp+base_mttkrp+extra_mttkrp;
 out.num_mttkrp=out.total_mttkrp;
 out.base_inner_sweeps=base_inner_sweeps; out.base_column_updates=base_column_updates;
 out.base_block_calls=base_block_calls;
-out.inner_solver='ridge_ahals_squared_update_v1';
-out.inner_stopping_rule='original_squared_update_ratio_v1'; out.inner_tolerance=0.1;
+out.inner_solver='ridge_ahals_norm_update_v1';
+out.inner_stopping_rule='ahals_norm_update_ratio_v1'; out.inner_tolerance=0.1;
 out.inner_work_counts_available=base_block_calls==0;
 out.mttkrp_counts_complete=counts_complete;
 out.reference_mttkrp=0; out.reference_time=0; out.reference_failures=0;

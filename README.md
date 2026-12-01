@@ -33,7 +33,7 @@ run('revision/round2/rr2_stage2_median.m');
 ```
 
 入口自动识别仓库路径，默认结果目录为
-`revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS/`。第一阶段的 19 个 Halpern 配置
+`revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01/`。第一阶段的 19 个 Halpern 配置
 全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
 不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
 全部方法每个实际外层迭代使用同一个 KKT 残差阈值 1e-6 停机，median 默认继承同一规则。
@@ -45,15 +45,18 @@ HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个�
 十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
 MATLAB 数值实验仍需在作者的实验环境运行。
 
-当前内层 `BCD_blkUpdt` 保留原五参数、单输出结构及平方更新量停止规则，对 ridge
-目标作最小修复：坐标分子补上 `-xi*V`，允许真实零边界解，`xi=0` 的零曲率平坦列保留。
-`inner_tolerance=0.1` 表示固定的**平方更新量比例**，不是范数比 0.1；
-传入其他值会报错。`inner_iters=500` 仍为内迭代上限。内核版本为
-`ridge_ahals_squared_update_v1`，内层停止规则为 `original_squared_update_ratio_v1`。
+当前内层 `BCD_blkUpdt` 保留五参数、单输出结构和 ridge 坐标公式：分子包含
+`-xi*V`，允许真实零边界解，`xi=0` 的零曲率平坦列保留。内层停止采用
+Gillis–Glineur A-HALS 论文 §3.2、Algorithm 3 的相邻更新**Frobenius 范数比**：
+本轮更新量不超过首轮的 0.1 时停止（包含等号）；首轮更新量为零时立即结束。
+比较平方量时阈值为 `0.1^2=0.01`。`inner_tolerance=0.1` 固定，其他值报错。
+`inner_iters=500` 仍为固定上限，没有照搬论文按计算成本设置的上限。
+详细定义与文献见 [当前内层规则](revision/README.md#inner-ahals-stopping-rule)。内核版本为
+`ridge_ahals_norm_update_v1`，内层停止规则为 `ahals_norm_update_ratio_v1`。
 求解、接受/回退判据及 KKT 停机针对含正则项的 `F_xi`；终点拟合质量、相对残差及
 objective-gap 质量副图使用未正则化 `f_data`。公式一致不自动构成框架收敛性认证。
 
-本版本使用上述 `_ridgeAHALS` 新目录，第二阶段指向同一目录。
+本版本使用上述 `_ridgeAHALS_norm01` 新目录，第二阶段指向同一目录。
 之前内核版本的结果保留在原目录，不能与本版本运行混写或合并。
 不要修改已有 `manifest` 或 `source_signature` 来强行续写；这次不迁移旧结果。
 
@@ -115,7 +118,7 @@ The included Tensor Toolbox is distributed with its own license and attribution 
 # Reviewer 4 revision
 
 The new revision entry point is [`revision/README.md`](revision/README.md).
-It documents the ridge-consistent AHALS block update with the original squared-update stopping rule, the N/E/R mechanism with a new gamma definition, common per-iterate
+It documents the ridge-consistent AHALS block update with the paper's norm-update stopping rule, the N/E/R mechanism with a new gamma definition, common per-iterate
 KKT stopping, cached objectives and gradients, two all-at-once baselines,
 reproducible paired experiments, and manuscript replacement material.
 

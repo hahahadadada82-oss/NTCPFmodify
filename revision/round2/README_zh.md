@@ -1,11 +1,11 @@
 # Reviewer 4：统一 KKT 停机、N/E/R 与两个独立实验阶段
 
-使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS/。
+使用 reviewer4-revision-20261130 分支。本轮重新定义了 gamma，并把所有方法的精度停机统一为逐外迭代 KKT 检查。旧的 paper_relative_changes_v1、旧 gamma 和新协议不能混用；新结果默认放在 revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01/。
 
 以下 MATLAB/MEX/Tensorlab 数值运行需要在作者的实验机器执行。准备环境中的源代码检查不等于已复现论文结果。
 
-当前 `BCD_blkUpdt` 保留五参数、单输出结构及原平方更新量停止规则，补上 ridge
-坐标梯度并允许真实零边界解。新批次使用 `_ridgeAHALS` 目录，第二阶段也指向该目录。
+当前 `BCD_blkUpdt` 保留五参数、单输出结构和 ridge 坐标公式，内层停止改为文献
+A-HALS 的相邻更新 Frobenius 范数比 0.1。新批次使用 `_ridgeAHALS_norm01` 目录，第二阶段也指向该目录。
 之前内核版本的结果保留在原目录，不能与当前版本混写或合并；不要修改旧 `manifest` 或
 `source_signature` 强行续写。
 
@@ -68,8 +68,8 @@ F_\xi(U)=f(U)+\frac{\xi}{2}\sum_n\|U^{(n)}\|_F^2
 
 AHALS 坐标分子补上 `-xi*V`，使固定其他列时的非负更新匹配 ridge 二次子问题。
 删除强制零列复活，保留可行边界解；`xi=0` 时零曲率平坦列保留原值。有限次内层
-循环仍是整个因子块的非精确求解。内核版本为 `ridge_ahals_squared_update_v1`，
-内层停止规则为 `original_squared_update_ratio_v1`。公式与目标一致，并不自动
+循环仍是整个因子块的非精确求解。内核版本为 `ridge_ahals_norm_update_v1`，
+内层停止规则为 `ahals_norm_update_ratio_v1`。公式与目标一致，并不自动
 满足外层收敛定理的全部条件，本次不改写作者证明或自动启用理论认证。
 
 评价终点拟合质量使用未正则化 `f_data=0.5*||Y-CP(U)||_F^2`；相对重构残差、
@@ -138,11 +138,19 @@ run('revision/round2/rr2_stage1_tau.m');
 
 正式配置保留原始数据尺度、xi=1e-30；按本次要求，每类生成 10 个独立 tensor instances，每个 instance 生成 10 个不同初值。内层 (inner_tolerance,inner_iters)=(0.1,500)，所有类别 max_iters=1000，stop_tolerance=kkt_target=1e-6。每类 10×10=100 个配对问题、100×23=2300 次方法运行；十类合计 1000 个配对问题、23000 次方法运行。
 
-这里 `inner_tolerance=0.1` 记录保留的原平方更新量停止比例：内核累计
-`eps=nodelta=sum(deltaV.^2)`，并比较 `eps` 与 `0.1*eps0` 来决定是否继续。
-它不是范数比 0.1。外层兼容参数必须为 0.1，其他值会报错；
-`inner_iters=500` 仍为内迭代上限。外层逐步 KKT 检查、23 配置、N/E/R
-规则及主实验 `check=0` 保持。
+这里 `inner_tolerance=0.1` 表示本次明确采用的范数比条件。对单个因子块的一次
+内层求解，`A^0` 是传入因子，`A^m` 是第 m 次完整内扫描后的因子：
+
+\[
+\|A^m-A^{m-1}\|_F\le0.1\|A^1-A^0\|_F.
+\]
+
+满足等号也停止；首轮更新为零时第一轮后即退出。若代码累计平方更新量，则比较
+`eps <= 0.01*eps0`。这对应 Gillis–Glineur 论文 §3.2、式(3.2)及 Algorithm 3
+中的动态条件，来源见 [当前内层规则与文献](../README.md#inner-ahals-stopping-rule)。
+外层兼容参数固定为 0.1，其他值报错。正式 `inner_iters=500` 是本实验保留的固定
+上限，没有照搬论文按计算成本设置的上限，不能据此声称完整复现论文算法。
+外层逐步 KKT 检查、23 配置、N/E/R 规则、ridge 公式及主实验 `check=0` 保持。
 
 同一个 (class, dataset, start) 下，所有方法收到完全相同的 Y 和 U0；初值在方法循环之外生成，各方法的随机执行顺序不会重新生成 U0。不同 start 使用不同初始化种子。60 秒沿用前轮共同时间上限，满足 KKT 可提前结束；实际耗时以日志为准。
 
@@ -157,7 +165,7 @@ t_{p,m}=\inf\{t:\eta_{p,m}(t)\le10^{-6}\text{ 且 }t\le T_{\max}\}.
 主要输出：
 
 ~~~text
-reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS/
+reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01/
   main_index.mat
   main23/legacy_paper_paper/class_01/...class_10/
   total_tau_23_configurations/
@@ -179,7 +187,7 @@ N/E/R 分面仅拆开显示，仍使用完整 23 配置的时间分母；不会�
 
 新质量副图保存 `gap_metric='unregularized_data_fit_half_squared_v1'`，不能与旧的
 `F_xi` gap 文件混合。保留完整轨迹的旧批次可离线重新分析质量指标，但这不会把
-旧内核运行转化成当前 ridge/平方更新量版本的实验结果。
+旧内核运行转化成当前 ridge/范数比版本的实验结果。
 
 每类还保存 kkt_profile.*、objective_gap_profile.*、quality_by_run.csv、quality_summary.csv 和两种首次达标时间表。最终独立校验的 KKT 不会回填到已计时轨迹中制造提前达标。
 
@@ -208,7 +216,7 @@ run('revision/round2/rr2_stage2_median.m');
 只有另做固定预算诊断时，才显式选择：
 
 ~~~matlab
-index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS','main_index.mat'));
+index = load(fullfile(repo,'revision','results','reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01','main_index.mat'));
 fixed_dirs = rr2_run_median(index.main_dirs(1:6), selected_methods, ...
     fullfile(index.outroot,'median_fixed_budget_separate'),struct('fixed_budget',true));
 ~~~
@@ -219,10 +227,10 @@ fixed_dirs = rr2_run_median(index.main_dirs(1:6), selected_methods, ...
 
 主 stage 1/2 不自动运行以下实验。每项使用新目录，保留共同初值与统一 KKT 设置。
 
-### 保留原内层平方更新量停止规则
+### 当前文献范数比内层停止规则
 
-原来的 `inner_tolerance=1e-4` 内层消融调用已经停用。当前 ridge 修复始终保留原来的
-平方更新量比例 0.1 和正式实验的 500 次上限；不要通过改内层容差追求更严格精度。
+原来的 `inner_tolerance=1e-4` 内层消融调用不属于当前协议。正式内层采用上面的
+文献范数比 0.1（平方量阈值 0.01）和固定 500 次上限。
 需要单独检验更高一阶精度时，采用下面的外层 KKT 实验。
 
 ### 无噪声与更严格 KKT 精度
