@@ -7,6 +7,11 @@ if nargin<1 || isempty(cfg), cfg=r4a_class1_config('pilot'); end
 assert(isstruct(cfg) && isscalar(cfg),'Supply one configuration struct.');
 cfg=r4a_options(cfg);
 assert(numel(cfg.cases)==1 && cfg.cases.id==1,'This entry point is for Class 1 only.');
+collinearity_mode=r4_collinearity_mode(cfg.cases);
+if strcmp(collinearity_mode,'pairwise')
+    validateattributes(cfg.cases.collinearity,{'numeric'}, ...
+        {'real','finite','scalar','>=',0,'<',1},mfilename,'collinearity');
+end
 assert(isfinite(cfg.max_time),'Use a finite shared time budget for this comparison.');
 assert(isscalar(cfg.datasets) && cfg.datasets>=1 && fix(cfg.datasets)==cfg.datasets);
 assert(isscalar(cfg.starts) && cfg.starts>=1 && fix(cfg.starts)==cfg.starts);
@@ -60,8 +65,8 @@ else
     save(manifest,'cfg','signature','source_signature','source','environment', ...
         'specs','dependencies','engine_signature','-v7');
 end
-fprintf('Class 1 extension [%d %d %d], rank %d, target cosine %.3g.\n', ...
-    cfg.cases.dims,cfg.cases.rank,cfg.cases.collinearity);
+fprintf('Class 1 extension [%d %d %d], rank %d, %s cosine target %.6g.\n', ...
+    cfg.cases.dims,cfg.cases.rank,collinearity_mode,cfg.cases.collinearity);
 fprintf('%d paired starts x %d methods = %d runs; cap sum %.2f h.\n', ...
     cfg.datasets*cfg.starts,numel(specs),cfg.datasets*cfg.starts*numel(specs), ...
     cfg.datasets*cfg.starts*numel(specs)*cfg.max_time/3600);
@@ -82,6 +87,7 @@ for d=1:cfg.datasets
         data=load(imported,'Y','Utrue','generation');
         assert(all(isfield(data,{'Y','Utrue','generation'})),'Original instance lacks Y/Utrue/generation.');
         Y=data.Y; Utrue=data.Utrue; generation=data.generation;
+        validate_imported_cosines(Utrue,spec);
         provenance=struct('mode','imported','file',imported,'sha256',rr2_file_sha256(imported));
         save(instancefile,'Y','Utrue','generation','provenance','-v7');
     end
@@ -168,9 +174,12 @@ for k=1:numel(case_fields)
     same_case=same_case && isfield(oldspec,field) && ...
         isequaln(oldspec.(field),cfg.cases.(field));
 end
+if same_case
+    same_case=strcmp(r4_collinearity_mode(oldspec),r4_collinearity_mode(cfg.cases));
+end
 assert(same_case, ...
-    ['Source Class 1 size/rank/collinearity/noise definition differs. ', ...
-     'The original 50^3/c=0.8 instances cannot be used for the requested 200^3/c=0.95 experiment.']);
+    ['Source size/rank/collinearity value or definition/noise differs. ', ...
+     'A legacy mean-cosine instance cannot be imported into a pairwise-cosine experiment.']);
 assert(old.cfg.normalize_data==cfg.normalize_data && old.cfg.xi==cfg.xi && old.cfg.seed==cfg.seed, ...
     'Source scaling, xi or input seed differs; preserve the shared objective and input protocol.');
 assert(old.cfg.datasets>=cfg.datasets && old.cfg.starts>=cfg.starts, ...
@@ -178,6 +187,33 @@ assert(old.cfg.datasets>=cfg.datasets && old.cfg.starts>=cfg.starts, ...
 source.directory=cfg.source_class_dir;
 source.manifest_sha256=rr2_file_sha256(filename);
 source.mode='import exact saved instances and initial factors; rerun all solvers';
+end
+
+function validate_imported_cosines(U,spec)
+mode=r4_collinearity_mode(spec);
+if strcmp(mode,'not_applicable'), return; end
+assert(iscell(U) && numel(U)==3,'R4A:InputCosine', ...
+    'Imported dense data must contain three ground-truth factor matrices.');
+for n=1:3
+    A=U{n};
+    assert(isnumeric(A) && isreal(A) && isequal(size(A),[spec.dims(n),spec.rank]) && ...
+        all(isfinite(A(:))) && all(A(:)>=0),'R4A:InputCosine', ...
+        'Imported ground-truth factor dimensions or nonnegativity are invalid.');
+    lengths=sqrt(sum(A.^2,1));
+    assert(all(isfinite(lengths)) && all(lengths>0),'R4A:InputCosine', ...
+        'Imported dense factors must have finite nonzero column norms.');
+    normalized=bsxfun(@rdivide,A,lengths);
+    gram=normalized.'*normalized;
+    pairs=gram(triu(true(size(gram)),1));
+    if strcmp(mode,'pairwise')
+        ok=max(abs(pairs-spec.collinearity))<1e-10;
+    else
+        ok=abs(mean(pairs)-spec.collinearity)<1e-3;
+    end
+    assert(ok,'R4A:InputCosine', ...
+        'Imported mode %d does not satisfy the requested %s cosine %.6g.', ...
+        n,mode,spec.collinearity);
+end
 end
 
 function yes=same_directory(a,b)

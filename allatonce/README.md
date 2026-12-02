@@ -1,4 +1,9 @@
-# Whole-variable Halpern acceleration: Class 1 extension (200 cubed, cosine 0.95)
+# Whole-variable Halpern acceleration: Class 1 extension (200 cubed, pairwise cosine 0.95)
+
+New experiments use **prescribed cosine for every distinct factor-column pair**.
+The root `run_experiment.m` exposes `settings.collinearity_mode='pairwise'`.
+See [the generation formula and migration instructions](../revision/COLLINEARITY_zh.md).
+Archived configurations with no mode field retain their original **mean**-cosine meaning.
 
 This isolated experiment treats **one accepted update of all CP factors jointly** as the base map `T`. It compares the continuous GN engine and the continuous L-BFGS-B engine with the corresponding full-variable Halpern variants. It does not replace the original AHALS block update.
 
@@ -36,11 +41,24 @@ Run the MATLAB checks before allocating the experimental budget. Static parsing 
 
 ```matlab
 cfg = r4a_class1_config('pilot');
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_c095_pilot_v1');
+cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_pilot_v1');
 outdir = r4a_run_class1(cfg);
 ```
 
-The default pilot is **1 instance × 3 shared initializations × 38 methods = 114 runs**, on a `200×200×200` noiseless tensor of rank 5 with target average pairwise column cosine **0.95**. These are the requested new settings, distinct from the original paper Class 1 (`50×50×50`, cosine 0.8). Each method receives the same tensor and same initialization; execution order is reproducibly randomized. The existing generator targets the mean of pairwise column cosines; the realized mean/minimum/maximum are recorded in each instance's generation metadata.
+The default pilot is **1 instance × 3 shared initializations × 38 methods = 114 runs**, on a `200×200×200` noiseless tensor of rank 5 with **every distinct column-pair cosine equal to 0.95**, to floating-point accuracy, separately in all three true factors. This differs from the previous mean-cosine generator and the original paper Class 1 (`50×50×50`, mean cosine 0.8). Each method receives the same tensor and same initialization; execution order is reproducibly randomized. Generation metadata records the definition, realized mean/minimum/maximum, maximum individual-pair target error and column-normalized factor condition numbers.
+
+The nonnegative construction is `U=Q*H`, with `Q>=0`, `Q'*Q=I`, and
+`H=sqrt(1-c)*I + c/(sqrt(1+(rank-1)*c)+sqrt(1-c))*ones(rank)`.
+It matches the prescribed Gram/cosine condition in Acar, Dunlavy and Kolda
+(2011), Section 6.1, Equation (20); it is a structured nonnegative realization,
+not a claim to reproduce that paper's entire random-factor distribution.
+
+To check data generation alone, without any native solver or MEX build:
+
+```matlab
+generation_checks = r4_check_generation();
+assert(generation_checks.passed);
+```
 
 The maximum is 1,000 accepted outer iterations and 60 seconds per run. The common stopping condition is the regularized projected KKT residual at most `1e-6`. The nominal sum of the pilot time caps is **1.9 hours**; successful runs may stop much earlier. This is a pilot, not evidence of stable improvement across the whole benchmark population.
 
@@ -49,7 +67,7 @@ To screen a few explicitly selected variants first:
 ```matlab
 cfg.methods = {'GN','GN-HFA-N-BF','GN-HFB-N-BF', ...
                'L-BFGS-B','L-BFGS-B-HFA-N-BF','L-BFGS-B-HFB-N-BF'};
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_c095_sixmethod_pilot_v1');
+cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_sixmethod_pilot_v1');
 outdir = r4a_run_class1(cfg);
 ```
 
@@ -57,12 +75,12 @@ Each included engine must have its unaccelerated control. No variant is selected
 
 ## 3. Optional reuse of matching custom inputs
 
-The original `50×50×50`, cosine-0.8 Class 1 results do **not** match this experiment. Leave `source_class_dir` empty to generate the requested new tensors. If you already have saved inputs for the **same 200×200×200, rank-5, cosine-0.95, noiseless configuration**, set the following field **before starting a new output directory**:
+Leave `source_class_dir` empty when switching from the previous mean-cosine model to pairwise cosine. Equal numeric targets do not make these the same data model. Input reuse requires **the same dimensions, rank, collinearity mode and value, noise and objective configuration**. If a completed matching pairwise batch exists, set the following field **before starting a new output directory**:
 
 ```matlab
 % Replace this placeholder with a MATCHING saved custom experiment.
-cfg.source_class_dir = 'E:\path\to\matching_200_c095_class_01';
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_c095_imported_pilot_v1');
+cfg.source_class_dir = 'E:\path\to\matching_200_pairwise_c095_class_01';
+cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_imported_pilot_v1');
 outdir = r4a_run_class1(cfg);
 ```
 
@@ -72,8 +90,8 @@ The runner reads the actual saved `Y`, `Utrue` and `U0`, checks the source manif
 
 ```matlab
 cfg = r4a_class1_config('paper'); % 10 instances x 10 starts x 38 methods
-cfg.source_class_dir = '';      % generate the requested new 200^3/c=0.95 inputs
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_c095_10x10_v1');
+cfg.source_class_dir = '';      % new 200^3 inputs, every pairwise cosine=0.95
+cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_10x10_v1');
 cfg.max_time = 60;             % same cap for every included method
 cfg.max_iters = 1000;
 cfg.stop_tolerance = 1e-6;
@@ -118,5 +136,13 @@ This stage does not run a median trajectory experiment and does not pick the bes
 ## Resume and storage
 
 Rerun with the same `cfg` and `output_dir` to skip completed files and continue missing runs. Change the output directory when changing configuration or computational source. The editable demo script is excluded from the new source fingerprint because its actual configuration is saved separately.
+
+This generator update changes shared computational sources, so old unfinished
+batches require their matching old source version to resume. Analyze archived
+results with `action='analyze'`; their missing mode field is displayed as mean.
+New pairwise experiments need new instances and a new output directory. The
+original `r4_config`/`rr2_config` legacy defaults still select mean; to opt a
+legacy experiment into pairwise generation, explicitly set each case's
+`collinearity_mode='pairwise'` before calling `run_reviewer4` in a new directory.
 
 Only compact scalar histories, initial/final factors, metrics and engine diagnostics are saved per run. Each tensor is stored once in `instances`; each common initial point is also stored in `initials`. No full factor trajectory is saved by this screening runner. The original 23-method experiment fingerprint does not include this top-level `allatonce` directory, so adding the extension alone does not invalidate its existing manifests.

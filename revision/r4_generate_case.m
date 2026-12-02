@@ -1,19 +1,23 @@
 function [Y,Utrue,meta] = r4_generate_case(spec,seed,normalize_data)
-% Dense MATLAB implementation of the archived synthetic data construction.
+% Synthetic nonnegative CP factors: explicit pairwise or archived mean cosine.
+% A missing spec.collinearity_mode retains the archived mean construction.
 % Noise distributions are explicit: half-normal in old dense classes,
 % signed Gaussian in old sparse classes. Signed data are not clipped.
 if nargin<3, normalize_data=true; end
 rng(seed,'twister');
 dims=spec.dims; r=spec.rank;
 assert(numel(dims)==3 && all(dims>=r),'Require three dimensions at least as large as rank.');
+mode=r4_collinearity_mode(spec);
 Utrue=cell(1,3);
 for n=1:3
-    if strcmp(spec.kind,'sparse')
+    if strcmpi(spec.kind,'sparse')
         A=10*rand(dims(n),r);
         A(rand(dims(n),r)<spec.zero_fraction)=0;
         % A zero column is not regenerated: this matches the archived model.
     else
-        A=collinear_factor(dims(n),r,spec.collinearity);
+        factor_mode=mode;
+        if strcmp(factor_mode,'not_applicable'), factor_mode='mean'; end
+        A=r4_collinear_factor(dims(n),r,spec.collinearity,factor_mode);
     end
     Utrue{n}=A;
 end
@@ -44,9 +48,31 @@ meta.relative_noise=norm(Y(:)-Z(:))/max(norm(Z(:)),realmin);
 meta.stage_relative_noise=stage_ratios;
 meta.normalized=normalize_data;
 meta.collinearity=zeros(3,3); % [mean,minimum,maximum] of ALL valid pairs
+meta.collinearity_mode=mode;
+meta.collinearity_max_abs_error=NaN(1,3); % max individual-pair deviation from target
+meta.factor_condition=NaN(1,3); % condition number of each column-normalized factor
+switch mode
+    case 'pairwise'
+        meta.collinearity_definition='Prescribed uncentered cosine for every distinct ground-truth factor-column pair.';
+        meta.factor_generator='nonnegative_disjoint_support_Q_times_symmetric_gram_root_v1';
+    case 'mean'
+        meta.collinearity_definition='Mean uncentered cosine of all distinct ground-truth factor-column pairs.';
+        meta.factor_generator='archived_mean_cosine_bisection_v1';
+    otherwise
+        meta.collinearity_definition='No controlled column-cosine target (sparse or rank-one case).';
+        meta.factor_generator='archived_uncontrolled_v1';
+end
 meta.zero_fraction=zeros(1,3);
 for n=1:3
     meta.collinearity(n,:)=cosine_summary(Utrue{n});
+    if ~strcmp(mode,'not_applicable')
+        meta.collinearity_max_abs_error(n)=max(abs(meta.collinearity(n,2:3)-spec.collinearity));
+    end
+    if any(sum(Utrue{n}.^2,1)==0)
+        meta.factor_condition(n)=Inf;
+    else
+        meta.factor_condition(n)=cond(normalize_columns(Utrue{n}));
+    end
     meta.zero_fraction(n)=mean(Utrue{n}(:)==0);
 end
 if normalize_data
@@ -58,31 +84,6 @@ else
 end
 meta.data_scale=scale;
 meta.min_observation=min(Y(:));
-end
-
-function A=collinear_factor(n,r,target)
-if r==1, A=abs(randn(n,1)); A=A/norm(A); return; end
-B=zeros(n,r);
-for j=1:r
-    lo=max(1,round((j-1)*n/r)+1);
-    hi=min(n,max(lo,round(j*n/r)));
-    B(lo:hi,j)=abs(randn(hi-lo+1,1))+0.1;
-end
-B=normalize_columns(B);
-C=normalize_columns(repmat(abs(randn(n,1))+0.5,1,r)+0.1*abs(randn(n,r)));
-lo=0; hi=1; A=B; best=inf;
-for k=1:50
-    w=(lo+hi)/2;
-    trial=normalize_columns((1-w)*B+w*C);
-    stats=cosine_summary(trial); c=stats(1);
-    if abs(c-target)<best, A=trial; best=abs(c-target); end
-    if best<1e-3, break; end
-    if c<target, lo=w; else, hi=w; end
-end
-if best>=1e-3
-    error('r4_generate_case:Collinearity', ...
-        'Target %.4g unattainable to 1e-3 (error %.3g); do not silently relabel data.',target,best);
-end
 end
 
 function A=normalize_columns(A)

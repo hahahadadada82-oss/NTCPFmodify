@@ -26,7 +26,8 @@ settings.new_output_dir = '';          % 留空：自动生成新目录；非空
 settings.dims = [200, 200, 200];        % 三个维度，均 >= rank；第三维 >= 2
 settings.rank = 5;
 settings.factor_type = 'dense';        % 'dense' 或 'sparse'
-settings.collinearity = 0.2;           % dense：各因子的平均列余弦，误差 < 1e-3
+settings.collinearity_mode = 'pairwise'; % 'pairwise'：每对列的余弦；'mean'：旧平均余弦
+settings.collinearity = 0.95;          % pairwise 要求 0 <= c < 1；mean 保留旧构造
 % 可写成 [0.2, 0.5, 0.8, 0.95]：按列表分别运行，分别保存，不合并 tau 图。
 settings.zero_fraction = 0.8;          % 仅 sparse：因子元素置零的概率，0 <= p < 1
 % sparse 或 rank=1 时不控制列共线性；其配置中 c=NaN 表示“不适用”。
@@ -72,7 +73,7 @@ settings.gn_delta = [];                % [] 使用 GN 默认初始信赖域半�
 
 % G. 可选输入复用与环境路径
 settings.source_class_dir = '';        % 默认生成新数据；仅可填参数匹配、已完成的旧批次
-% 改尺寸/秩/共线性/噪声时应留空，避免复用原设置的张量。
+% 改尺寸/秩/共线性值或定义/噪声时应留空，避免复用原设置的张量。
 % 这里接受已有 all-at-once 批次，不接受旧式独立 Y.mat/initialset.mat 目录。
 settings.tensorlab_root = '';          % 留空：复用当前路径或查找仓库中的 Tensorlab
 settings.lbfgsb_root = '';             % 留空：复用已编译 hook 对应的安装/build 记录
@@ -206,6 +207,15 @@ else
     values = NaN;
     fprintf('Column-cosine target is not applicable for %s rank-%d factors; c=NaN denotes N/A.\n',kind,s.rank);
 end
+requested_mode=lower(u_text(s.collinearity_mode,'collinearity_mode',false));
+assert(any(strcmp(requested_mode,{'mean','pairwise'})),'R4U:CosineMode', ...
+    'collinearity_mode must be pairwise or mean.');
+mode_spec=struct('kind',kind,'rank',double(s.rank),'collinearity_mode',requested_mode);
+collinearity_mode=r4_collinearity_mode(mode_spec);
+if strcmp(collinearity_mode,'pairwise')
+    assert(all(values<1),'R4U:Cosine', ...
+        'Pairwise cosine must be below 1 to keep distinct factor columns.');
+end
 output_root = u_path(s.output_root,root,'output_root',true);
 if isempty(output_root), output_root=fullfile(root,'allatonce','results'); end
 explicit_output = u_path(s.new_output_dir,root,'new_output_dir',true);
@@ -225,11 +235,14 @@ for k=1:numel(values)
     cfg.cases.rank = double(s.rank);
     cfg.cases.kind = kind;
     cfg.cases.collinearity = values(k);
+    cfg.cases.collinearity_mode = collinearity_mode;
     cfg.cases.zero_fraction = double(s.zero_fraction);
     cfg.cases.noise_levels = double(reshape(s.noise_levels,1,[]));
     cfg.cases.noise_distribution = distribution;
     case_tag = kind;
-    if isfinite(values(k)), case_tag=[kind,'_c',strrep(sprintf('%.6g',values(k)),'.','p')]; end
+    if isfinite(values(k))
+        case_tag=[kind,'_',collinearity_mode,'_c',strrep(sprintf('%.6g',values(k)),'.','p')];
+    end
     cfg.cases.name = [label,'_',case_tag];
     cfg.experiment = 'whole_variable_halpern_manual_v1';
     cfg.suite = cfg.cases.name;
@@ -328,7 +341,8 @@ fprintf('Factors=%s; dimensions=[%d %d %d]; rank=%d.\n', ...
 if strcmp(cfg.cases.kind,'sparse')
     fprintf('Zero probability=%g; column cosine is not controlled.\n',cfg.cases.zero_fraction);
 elseif cfg.cases.rank>1
-    fprintf('Target mean column cosine=%g; dense-factor zero probability is not used.\n',cfg.cases.collinearity);
+    fprintf('Target %s column cosine=%.6g; dense-factor zero probability is not used.\n', ...
+        r4_collinearity_mode(cfg.cases),cfg.cases.collinearity);
 else
     fprintf('Rank one: column cosine is not applicable.\n');
 end
@@ -444,8 +458,15 @@ fprintf('First instance: actual relative observation noise=%g; zero fractions=%s
 disp(array2table(g.collinearity,'VariableNames',{'MeanCosine','MinCosine','MaxCosine'}, ...
     'RowNames',{'Mode1','Mode2','Mode3'}));
 if strcmp(cfg.cases.kind,'dense') && cfg.cases.rank>1
-    assert(all(abs(g.collinearity(:,1)-cfg.cases.collinearity)<1e-3), ...
-        'R4U:GeneratedCosine','The stored dense-factor cosine target is inconsistent.');
+    mode=r4_collinearity_mode(cfg.cases);
+    if strcmp(mode,'pairwise')
+        error_per_mode=max(abs(g.collinearity(:,2:3)-cfg.cases.collinearity),[],2);
+        assert(all(error_per_mode<1e-10), ...
+            'R4U:GeneratedCosine','A stored factor column pair misses the prescribed cosine.');
+    else
+        assert(all(abs(g.collinearity(:,1)-cfg.cases.collinearity)<1e-3), ...
+            'R4U:GeneratedCosine','The stored mean column cosine target is inconsistent.');
+    end
 end
 end
 

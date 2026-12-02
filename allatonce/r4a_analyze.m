@@ -131,8 +131,12 @@ paired=paired_table(quality,methods);
 writetable(paired,fullfile(outdir,'paired_acceleration_summary.csv'));
 aggregate=aggregate_table(quality,methods);
 writetable(aggregate,fullfile(outdir,'quality_summary.csv'));
-case_label=sprintf('%dx%dx%d, rank %d, c=%.2f', ...
-    cfg.cases.dims,cfg.cases.rank,cfg.cases.collinearity);
+case_label=sprintf('%dx%dx%d, rank %d',cfg.cases.dims,cfg.cases.rank);
+collinearity_mode=r4_collinearity_mode(cfg.cases);
+if ~strcmp(collinearity_mode,'not_applicable')
+    case_label=sprintf('%s, %s cosine=%.6g',case_label, ...
+        collinearity_mode,cfg.cases.collinearity);
+end
 for base={'GN','L-BFGS-B'}
     isbase=false(1,m);
     for k=1:m
