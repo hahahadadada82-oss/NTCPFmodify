@@ -9,7 +9,7 @@ This isolated experiment treats **one accepted update of all CP factors jointly*
 
 There are **38 configurations**: for each engine, one unaccelerated control plus 18 distinct Halpern variants. HA, HFA and HFB each have N/E/R and BF/AF. **HC is excluded from this experiment.** The N letter is explicit in all display names.
 
-The implementation uses a fixed initial anchor and the existing coefficient function on the stacked full variable. The default acceptance policy is `check=0`: every finite Halpern candidate is adopted. Optional periodic window checks are described below. **KKT termination is checked at every actual accepted full-variable point in both modes.** This is an exploratory algorithm extension; the blockwise checkpoint convergence theorem does not automatically cover these stateful whole-variable algorithms.
+The implementation uses a fixed initial anchor and the existing coefficient function on the stacked full variable. The default acceptance policy is `check=0`: every finite Halpern candidate is adopted. Optional periodic window checks are described below. **KKT termination is checked at every actual accepted full-variable point in both modes.** Checked runs now default to a certified reference policy, with a separate checkpoint-stationarity theorem. Unchecked runs and the optional legacy native-only reference policy do not acquire that guarantee.
 
 ## Enable sliding-window acceptance in the unified launcher
 
@@ -18,15 +18,17 @@ section of the root `run_experiment.m`:
 
 ```matlab
 settings.action = 'new';
+settings.new_output_dir = '';     % create a new result directory
 settings.halpern_safeguard = true;
 settings.check_interval = 5;       % q: check at iterations 5, 10, 15, ...
+settings.window_reference = 'certified_pg';
 ```
 
 Then run `run_experiment`. These options apply to the selected Halpern
 variants; the unaccelerated GN/L-BFGS-B controls remain unchanged. Setting
 `check_interval=1` checks each outer candidate. Setting
 `halpern_safeguard=false` restores unchecked acceptance; do not use `q=0`.
-The launcher adds `window_q5` (or `unchecked`) to the output directory name.
+The launcher adds `window_q5_certified_pg` (or `unchecked`) to the output directory name.
 Use a new output directory when changing this policy or updating source.
 `action='resume'` keeps the saved policy, rather than replacing it with the
 new editable settings.
@@ -37,6 +39,7 @@ For direct configuration calls, use the same fields on `cfg`:
 cfg = r4a_class1_config('pilot');
 cfg.halpern_safeguard = true;
 cfg.check_interval = 5;
+cfg.window_reference = 'certified_pg';
 cfg.output_dir = '';              % let the runner create a new directory
 outdir = r4a_run_class1(cfg);
 ```
@@ -48,8 +51,10 @@ window_checks = r4a_check_window(true); % both GN and L-BFGS-B
 assert(window_checks.passed);
 ```
 
-`r4a_check_window()` runs only the decision/options checks, with no external
-solver. Passing `{'GN'}` or `{'L-BFGS-B'}` selects one native engine. This
+`r4a_check_window()` runs the decision/options and reference-certificate
+checks with no external solver. `r4a_check_certificate()` runs just the
+certificate checks. Passing `{'GN'}` or `{'L-BFGS-B'}` to
+`r4a_check_window` selects one native engine. This
 MATLAB-only update does not change the native C/GN hooks, so an existing
 valid MEX build can be reused.
 Alternatively, set `settings.run_checks=true` in the unified launcher; when
@@ -60,20 +65,50 @@ selected engines before starting the experiment.
 
 This uses the paper implementation's **periodic checkpoint** rule, not a
 maximum-over-the-last-q objective test. Let `Z` be the previous accepted
-checkpoint, `B` the first feasible native base update from `Z`, and `C` the
-Halpern candidate at the end of the q-step window. With the regularized
-objective `F_xi`, require `F_xi(B) <= F_xi(Z)` and keep `C` exactly when
+checkpoint, `B` the saved reference constructed at the start of its window,
+and `C` the Halpern candidate at the end of the q-step window. Keep `C`
+exactly when the regularized objective satisfies
 
 ```text
 F_xi(C) <= F_xi(Z) + 0.5 * (F_xi(B) - F_xi(Z)).
 ```
 
-Otherwise use `B`. The selected point becomes the next checkpoint. `B` is
-cached when the window starts, reusing the first native proposal already
-computed; there is no additional q-step reference solve. Feasible native
-reference objective values are reused. L-BFGS-B also caches its reference
-gradient; GN restores the reference residual before computing its gradient
-on rollback, avoiding a second full residual stored for the whole window.
+Otherwise use `B`. The selected point becomes the next checkpoint. The
+implementation compares the stored objective differences, so rounding a
+small required decrease away from a large objective value does not silently
+accept zero observed decrease.
+
+With `window_reference='certified_pg'`, `r4a_certify_reference` constructs
+`B` as follows. Reuse the checkpoint gradient from its actual-point KKT
+evaluation, and restart `alpha=1` at **each** window:
+
+```text
+P = max(0, Z - alpha * gradient_F_xi(Z));
+required_decrease = ||P - Z||^2 / (2 * alpha);
+```
+
+First test the already evaluated, feasible native proposal `B_native`.
+If `F_xi(Z)-F_xi(B_native) >= required_decrease`, use it as `B` without
+evaluating `F_xi(P)`. Otherwise evaluate the PG proposal `P`; if it meets
+the same decrease bound, use `P` as `B`. If both fail, halve `alpha` and
+repeat. Every shrink therefore includes a failed PG trial. Merely shrinking
+the threshold until a native step passes would not provide the uniform
+step-size bound used in the proof.
+
+Choosing a PG **reference** does not immediately replace the next iterate.
+The native solver still generates Halpern candidates throughout the window;
+the saved reference is adopted only if the window-end candidate fails the
+half-reference-decrease test. There is no additional q-step reference solve.
+L-BFGS-B caches its reference objective and gradient; GN restores the
+reference residual before computing its gradient on rollback, avoiding a
+second full residual stored for the whole window.
+
+The optional `window_reference='native'` retains the previous rule: use the
+first feasible native step and require only objective nonincrease. It is
+available for comparisons, but the new stationarity certificate does not
+apply to that policy. Historical manifests with no reference-policy field
+are identified as native-only when analyzed; they are never relabeled as
+certified results.
 
 KKT is evaluated **after selecting the actual point, every outer iteration**.
 Stopping by KKT, time or the iteration limit inside a partial window does
@@ -84,17 +119,59 @@ continue to use the unregularized data-fit objective.
 
 The fixed initial Halpern anchor is unchanged. On rejection, the Halpern
 previous-base history is reset to `B`; native L-BFGS-B memory and the GN
-trust-region state are **not rewound**. This stateful choice must be treated
-as an experimental extension rather than a direct application of the
-blockwise convergence theorem. A numerically increasing reference is
-reported as `reference_roundoff_limit` or `reference_increase`; a nonfinite
-reference is reported as `reference_nonfinite`. These are not KKT success.
+trust-region state are **not rewound**. The certificate concerns checkpoint
+progress directly and does not assume that the native state after a
+Halpern replacement satisfies the original native convergence theory.
+
+### Checkpoint theorem and its scope
+
+The standalone [theorem and full proof](manuscript/certified_checkpoint_theorem.tex)
+use the actual regularized CP least-squares objective with fixed `xi>0`.
+For a well-defined infinite sequence of completed windows, in exact
+arithmetic, their checkpoint objective values decrease, the checkpoints
+stay bounded, their projected KKT residuals tend to zero, and every
+checkpoint accumulation point is first-order stationary. No exact
+minimization of the whole nonconvex problem is required. This is a new
+reference-progress argument, not an automatic reuse of the old column-BCD
+proof. For `q>1` it does not establish stationarity of all intermediate
+accumulation points, convergence to one unique point, or local/global
+optimality.
+
+Native early termination can interrupt a window before another checkpoint
+is completed. Time/iteration limits, native stagnation, nonfinite trials
+and certificate roundoff are not KKT success. The adapters report such
+statuses; they do not claim the theorem makes a finite truncated run reach
+the KKT tolerance. A failed finite-precision certificate is reported as
+`reference_roundoff_limit` or `reference_certificate_failure`, never silently
+replaced by a zero-progress certificate. The legacy native-only policy also
+reports `reference_increase` and `reference_nonfinite` when applicable.
+
+### Extra work and saved diagnostics
+
+At a window start, a native reference that passes the first test needs only
+vector arithmetic, reusing its objective and the checkpoint gradient. If it
+fails, PG trial objectives cost extra work. In the current L-BFGS-B adapter,
+its combined objective callback also computes a gradient at each such
+trial; the GN adapter evaluates the trial residual/objective and obtains
+the gradient if that point is actually adopted. All this work counts
+toward the run time, objective/gradient counters and common time budget.
+The update therefore does not promise a runtime improvement just from
+increasing `q`.
 
 `quality_by_run.csv` records `halpern_safeguard`, `acceptance_mode`,
-`check_interval`, `window_checks`, `window_rejections` and
-`window_reference_reuses`. The saved `result.details.window_history` lists
-the checkpoint/reference/candidate/actual objective values and threshold
-for each completed check. It stores scalars, not factor or tensor histories.
+`check_interval`, `window_reference`, `window_checks`, `window_rejections`
+and `window_reference_reuses`. It also records `reference_certifications`,
+`reference_native_certified`, `reference_pg_fallbacks`,
+`reference_pg_evaluations` and `reference_backtracks`.
+`reference_pg_fallbacks` counts PG points chosen as references, not the
+number subsequently adopted as actual iterates. `reference_pg_evaluations`
+includes every started PG objective callback, even if the budget later
+interrupts certification; certificate/backtrack totals describe completed
+certifications. The saved `result.details.window_history` lists the
+checkpoint/reference/candidate/actual objective values and threshold,
+reference source, alpha, required/observed decrease, backtracks, PG trial
+count, KKT residual and certification flag for each completed check. It
+stores scalars, not factor or tensor histories.
 
 For the original AHALS/blockwise tau experiment, its existing parameters are
 `mainopts.halpern_safeguard=true` and `mainopts.check_interval=5` in

@@ -8,6 +8,11 @@ if nargin<1, with_native=false; end
 r4a_setup();
 plain=r4a_options(struct);
 assert(strcmp(plain.acceptance,'always') && ~plain.halpern_safeguard);
+assert(strcmp(plain.window_reference,'certified_pg'));
+legacy=r4a_options(struct('halpern_safeguard',true,'window_reference','native'));
+assert(strcmp(legacy.window_reference,'native'));
+expect_error(@()r4a_options(struct('window_reference','invalid')),'R4A:WindowOptions');
+expect_error(@()r4a_options(struct('halpern_safeguard',true,'xi',0)), 'R4A:CertifiedXi');
 guarded=r4a_options(struct('halpern_safeguard',true,'check_interval',3));
 assert(strcmp(guarded.acceptance,'periodic_window') && guarded.check_interval==3);
 explicit=r4a_options(struct('acceptance','periodic_window', ...
@@ -34,12 +39,14 @@ end
 [keep,threshold]=r4a_window_decision(10,10,10);
 assert(keep && threshold==10);
 [keep,~]=r4a_window_decision(10,10,10+eps(10)); assert(~keep);
+[keep,~]=r4a_window_decision(1e16,1e16-2,1e16); assert(~keep);
 expect_error(@()r4a_window_decision(10,11,0),'R4A:ReferenceIncrease');
 expect_error(@()r4a_window_decision(10,10+eps(10),0),'R4A:ReferenceRoundoff');
 expect_error(@()r4a_window_decision(10,Inf,0),'R4A:ReferenceNonfinite');
 report=struct('passed',true,'pure_checks',true,'native_executed',false, ...
     'native_runs',0,'native_rejections',0,'max_relative_objective_error',0, ...
     'max_relative_kkt_error',0,'validation_xi',0.07);
+report.reference_certificate=r4a_check_certificate();
 if islogical(with_native) && isscalar(with_native)
     if ~with_native
         fprintf('Periodic-window decision/options checks passed; native adapters were not run.\n');
@@ -85,6 +92,8 @@ for b=1:numel(bases)
         assert(isequal(details.checkpoint_iters(:),[0;expected]));
         assert(details.returned_is_checkpoint==(mod(last_iter,q)==0));
         assert(strcmp(result.acceptance_mode,'periodic_window') && result.halpern_safeguard);
+        assert(strcmp(result.window_reference,'certified_pg') && ...
+            strcmp(details.window_reference,'certified_pg'));
         for j=1:checks
             checkpoint=(j-1)*q;
             assert(history.checkpoint_iteration(j)==checkpoint && ...
@@ -100,6 +109,23 @@ for b=1:numel(bases)
             now=find(result.trace.iter==expected(j),1,'last');
             close_value(history.checkpoint_F(j),result.trace.F(old));
             close_value(history.actual_F(j),result.trace.F(now));
+            assert(history.reference_certified(j) && ...
+                any(strcmp(history.reference_source{j},{'native','projected_gradient'})), ...
+                'R4A:CheckWindow','A checked reference has no valid progress certificate.');
+            z=result.trace.x(:,old);
+            [Fz,gz]=r4_objective(z,problem);
+            alpha=history.reference_alpha(j);
+            assert(alpha>0 && alpha<=1);
+            d=-min(z,alpha*gz);
+            required=0.5*(norm(d)/sqrt(alpha))^2;
+            close_value(history.reference_required_decrease(j),required);
+            close_value(history.reference_residual_norm(j),norm(min(z,gz)));
+            observed=history.checkpoint_F(j)-history.reference_F(j);
+            close_value(history.reference_observed_decrease(j),observed);
+            assert(observed>=history.reference_required_decrease(j) && ...
+                history.checkpoint_F(j)-history.actual_F(j)>=0.5*observed, ...
+                'R4A:CheckWindow','The actual checkpoint failed its certified progress test.');
+            close_value(history.checkpoint_F(j),Fz);
             assert(history.actual_F(j)<=threshold+64*eps*max(1,abs(threshold)), ...
                 'R4A:CheckWindow','A checkpoint failed certified half-descent.');
         end
@@ -115,6 +141,8 @@ for b=1:numel(bases)
     disabled=run_native(problem,initial,baseline_opts,bases{b});
     assert(~enabled.halpern_safeguard && strcmp(enabled.acceptance_mode,'always') && ...
         enabled.work.window_checks==0 && enabled.details.num_checks==0);
+    assert(strcmp(enabled.window_reference,'none') && ...
+        enabled.work.reference_certifications==0 && enabled.work.reference_pg_evaluations==0);
     assert(isequal(size(enabled.trace.x),size(disabled.trace.x)) && ...
         norm(enabled.trace.x-disabled.trace.x,'fro')<=1e-12*max(1,norm(disabled.trace.x,'fro')), ...
         'R4A:CheckWindow','Window options changed an unaccelerated baseline.');

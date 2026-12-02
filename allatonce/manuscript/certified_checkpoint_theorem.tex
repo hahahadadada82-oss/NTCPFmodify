@@ -1,0 +1,366 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{hyperref}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+\newcommand{\R}{\mathbb R}
+\newcommand{\Om}{\Omega}
+\newcommand{\proj}{P_{\Omega}}
+\newcommand{\F}{F_{\xi}}
+\newcommand{\res}{\mathcal R}
+\title{Certified Checkpoint Safeguards for\\
+Whole-Variable Halpern Acceleration}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+
+\section{Scope and objective}
+
+This note gives a checkpoint-stationarity result for a whole-variable
+Halpern framework whose candidate generator may use GN, L-BFGS-B, or
+another stateful solver. It does not require a BCD reference sweep or
+exact minimization of the full nonconvex objective. The additional
+ingredient is a projected-gradient certificate for the reference
+point used by the existing half-reference-descent safeguard.
+
+Stack all CP factors into $x\in\R^d$ and let $\Om=\R_+^d$. The smooth
+objective, before adding the indicator of $\Om$, is
+\[
+ \F(x)=
+ \frac12\left\|\mathcal Y-
+ \sum_{r=1}^{R}u_r^{(1)}\circ\cdots\circ u_r^{(N)}\right\|_F^2
+ +\frac{\xi}{2}\|x\|^2,\qquad \xi>0.
+\]
+The regularization coefficient is fixed. This objective is polynomial,
+is bounded below by zero, and has a locally Lipschitz gradient.
+Define the unit-step projected residual
+\[
+ \res(x)=\|x-\proj(x-\nabla\F(x))\|,\qquad x\in\Om.
+\]
+Its zeros are exactly the first-order KKT points:
+$x\ge0$, $\nabla\F(x)\ge0$, and
+$x\odot\nabla\F(x)=0$.
+
+Let $Z_s$ denote an accepted checkpoint. The checkpoint index $s$ is
+distinct from the native solver's iteration index and from the outer
+Halpern index. A fixed finite window length $q\ge1$ controls when the
+accelerated candidate is checked; it does not control KKT monitoring.
+
+\section{A certified reference without replacing the native solver}
+
+At $z=Z_s$, use the already available values
+$F_0=\F(z)$ and $g=\nabla\F(z)$. The native solver may supply a feasible
+proposal $b^{\rm nat}$ and its objective value. It can be the first native
+base proposal already computed for this window; it need not be recomputed.
+The proposal may depend on all retained native state.
+
+Use the following reference-construction rule, with the same constants
+in every window:
+\begin{enumerate}
+ \item Reset $\alpha\gets1$.
+ \item Form
+ \[
+   p_\alpha=\proj(z-\alpha g),\qquad
+   d_\alpha=p_\alpha-z,\qquad
+   \delta_\alpha=\frac{\|d_\alpha\|^2}{2\alpha}.
+ \]
+ \item If a valid feasible native proposal is available and
+ \begin{equation}\label{eq:native-certificate}
+   F_0-\F(b^{\rm nat})\ge\delta_\alpha,
+ \end{equation}
+ set $B_s=b^{\rm nat}$ and $\alpha_s=\alpha$, and stop the reference
+ construction. No projected-trial objective evaluation is needed in
+ this branch.
+ \item Otherwise evaluate $\F(p_\alpha)$. If
+ \begin{equation}\label{eq:pg-certificate}
+   F_0-\F(p_\alpha)\ge\delta_\alpha,
+ \end{equation}
+ set $B_s=p_\alpha$ and $\alpha_s=\alpha$, and stop the reference
+ construction.
+ \item If neither test succeeds, set $\alpha\gets\alpha/2$ and repeat
+ from Step 2.
+\end{enumerate}
+
+An unavailable or invalid native proposal is simply omitted from
+Step 3; the projected-gradient branch is still available. The chosen
+$B_s$ is a reference point, not an additional accepted outer iterate.
+In particular, selecting a projected-gradient reference does not
+replace the GN/L-BFGS-B candidate generator for the intervening
+Halpern updates.
+
+Let $Y_s\in\Om$ be any finite feasible candidate produced by the window.
+Use the original half-reference-descent rule
+\begin{equation}\label{eq:window}
+ Z_{s+1}=
+ \begin{cases}
+  Y_s,&
+  \F(Y_s)\le
+  \F(Z_s)-\dfrac12\bigl[\F(Z_s)-\F(B_s)\bigr],\\[1mm]
+  B_s,&\text{otherwise}.
+ \end{cases}
+\end{equation}
+If no valid candidate is available after constructing the reference,
+the mathematical rule selects $B_s$. The proof needs no contraction,
+nonexpansiveness, monotonicity, or standalone convergence assumption
+for the candidate generator.
+
+\section{Uniform progress of the certified reference}
+
+\begin{lemma}[Compact checkpoints and a uniform trial region]
+\label{lem:compact}
+Suppose the checkpoint rule has been applied through checkpoint $Z_s$.
+Then
+\[
+ \F(Z_s)\le\F(Z_0),\qquad
+ \|Z_s\|\le R_0:=
+ \sqrt{2\F(Z_0)/\xi}.
+\]
+There is a fixed bounded convex set containing every checkpoint and
+every projected-gradient trial $p_\alpha$ with $0<\alpha\le1$.
+The gradient of $\F$ has a finite positive Lipschitz constant $L$ on
+that set.
+\end{lemma}
+
+\begin{proof}
+The certificate implies $\F(B_s)\le\F(Z_s)$, and either branch
+of \eqref{eq:window} gives $\F(Z_{s+1})\le\F(Z_s)$.
+Induction yields the first claim. The norm bound follows from
+$\F(x)\ge\xi\|x\|^2/2$.
+
+The set
+$\mathcal L_0=\{x\in\Om:\F(x)\le\F(Z_0)\}$ is compact.
+Continuity therefore gives a finite
+$G_0=\max_{x\in\mathcal L_0}\|\nabla\F(x)\|$.
+Projection onto the orthant is nonexpansive and $\proj(0)=0$, so
+\[
+ \|p_\alpha\|
+ \le\|z-\alpha\nabla\F(z)\|
+ \le R_0+G_0.
+\]
+A closed ball of radius $R_0+G_0$ contains these points and their
+connecting segments. Since $\F$ is polynomial, its Hessian is
+bounded on this ball, giving a finite Lipschitz constant for the
+gradient. Enlarge this constant if necessary so that $L>0$.
+The construction and the level-set induction can be applied
+successively, starting at $Z_0$.
+\end{proof}
+
+\begin{lemma}[Finite backtracking and a lower bound for the step]
+\label{lem:alpha}
+In exact arithmetic the reference construction terminates in finitely
+many backtracking trials. Every accepted step satisfies
+\begin{equation}\label{eq:alpha-lower}
+ 1\ge\alpha_s\ge
+ \underline\alpha:=\min\{1,(2L)^{-1}\}>0.
+\end{equation}
+This bound holds whether the native or the projected-gradient
+proposal is selected.
+\end{lemma}
+
+\begin{proof}
+The variational inequality for projection gives
+\[
+ \langle g,d_\alpha\rangle
+ \le-\frac{\|d_\alpha\|^2}{\alpha}.
+\]
+The descent lemma on the trial region of Lemma~\ref{lem:compact}
+therefore yields
+\[
+ \F(p_\alpha)
+ \le\F(z)
+ -\left(\frac1\alpha-\frac L2\right)\|d_\alpha\|^2.
+\]
+Whenever $\alpha\le1/L$, this implies
+\eqref{eq:pg-certificate}. Thus repeated halving must terminate.
+If the first trial is accepted, $\alpha_s=1$.
+Otherwise the preceding trial $2\alpha_s$ failed both tests,
+including the projected-gradient test. It must therefore satisfy
+$2\alpha_s>1/L$. This proves \eqref{eq:alpha-lower}.
+Accepting the native proposal before evaluating a projected trial
+does not invalidate the argument: every preceding rejected trial
+did evaluate and reject that projected trial.
+\end{proof}
+
+\begin{lemma}[Reference descent controls the KKT residual]
+\label{lem:residual}
+For every completed reference construction,
+\begin{equation}\label{eq:reference-progress}
+ \F(Z_s)-\F(B_s)
+ \ge\frac{\underline\alpha}{2}\res(Z_s)^2.
+\end{equation}
+\end{lemma}
+
+\begin{proof}
+For $z\ge0$ and $0<\alpha\le1$, projection onto the orthant gives,
+componentwise,
+\[
+ |[p_\alpha-z]_i|
+ \ge\alpha\,|[\proj(z-g)-z]_i|.
+\]
+Indeed, if $g_i\le0$, both magnitudes scale exactly by $\alpha$.
+If $g_i>0$, the two magnitudes are $\min\{z_i,\alpha g_i\}$
+and $\min\{z_i,g_i\}$, respectively, and the displayed inequality
+follows. Hence $\|d_\alpha\|\ge\alpha\res(z)$.
+Either certificate branch gives
+\[
+ \F(Z_s)-\F(B_s)
+ \ge\frac{\|d_{\alpha_s}\|^2}{2\alpha_s}
+ \ge\frac{\alpha_s}{2}\res(Z_s)^2.
+ \]
+ Apply Lemma~\ref{lem:alpha}.
+\end{proof}
+
+\section{Checkpoint stationarity and finite checkpoint accuracy}
+
+\begin{theorem}[Stationarity of certified checkpoints]
+\label{thm:stationarity}
+Consider the exact-arithmetic process above with fixed $\xi>0$ and
+fixed finite $q$. Assume each completed window applies
+\eqref{eq:window} to a well-defined feasible candidate, or selects
+the certified reference if the candidate is unavailable.
+For an infinite sequence of completed checkpoints:
+\begin{enumerate}
+ \item $\{Z_s\}$ is bounded and $\{\F(Z_s)\}$ converges;
+ \item $\res(Z_s)\to0$;
+ \item every accumulation point of $\{Z_s\}$ is a first-order KKT
+ point of the regularized nonnegative CP problem.
+\end{enumerate}
+The result holds for arbitrary retained native memory or trust-region
+state used by the candidate generator.
+\end{theorem}
+
+\begin{proof}
+Let $D_s=\F(Z_s)-\F(B_s)$. Either branch of
+\eqref{eq:window}, together with Lemma~\ref{lem:residual}, gives
+\begin{equation}\label{eq:checkpoint-progress}
+ \F(Z_s)-\F(Z_{s+1})
+ \ge\frac{D_s}{2}
+ \ge\frac{\underline\alpha}{4}\res(Z_s)^2.
+\end{equation}
+Let $F_{\inf}=\inf_{x\in\Om}\F(x)\ge0$ and
+$\Delta=\F(Z_0)-F_{\inf}$. Summing
+\eqref{eq:checkpoint-progress} gives, for every $S\ge1$,
+\begin{equation}\label{eq:summability}
+ \frac{\underline\alpha}{4}
+ \sum_{s=0}^{S-1}\res(Z_s)^2
+ \le\F(Z_0)-\F(Z_S)\le\Delta.
+\end{equation}
+The residual squares are summable, so $\res(Z_s)\to0$.
+Boundedness follows from Lemma~\ref{lem:compact}; monotonicity and
+the lower bound imply convergence of checkpoint objective values.
+If $Z_{s_\ell}\to Z^*$, continuity of the gradient and projection
+gives $\res(Z^*)=0$, which is equivalent to the KKT conditions.
+No property of the native state was used: the reference certificate
+provides the progress bound independently of that state.
+\end{proof}
+
+\begin{corollary}[Best-checkpoint residual]
+\label{cor:rate}
+For every $S\ge1$,
+\[
+ \min_{0\le s<S}\res(Z_s)
+ \le
+ \sqrt{\frac{4\Delta}{\underline\alpha S}}.
+\]
+Thus $O(\varepsilon^{-2})$ completed checkpoint checks suffice to
+encounter a checkpoint with absolute projected residual at most
+$\varepsilon$, in the ideal process without premature interruption.
+If each window uses at most $q$ outer candidate updates, the
+corresponding candidate-update count is
+$O(q\varepsilon^{-2})$. These are not wall-clock bounds.
+\end{corollary}
+\begin{proof}
+The smallest squared residual does not exceed the average in
+\eqref{eq:summability}.
+\end{proof}
+
+\section{What this result does and does not assert}
+
+\paragraph{One block is sufficient.}
+All factor variables are treated jointly in the certificate.
+There is no exact block-minimization hypothesis, and joint convexity
+of the CP objective is not assumed. The native GN or L-BFGS-B
+proposal is retained whenever it satisfies
+\eqref{eq:native-certificate}; otherwise a projected-gradient
+reference is supplied. This is an additional reference safeguard,
+not a claim that the unmodified native proposal always satisfies
+the required progress inequality.
+
+\paragraph{Every-step KKT monitoring remains separate.}
+The implemented relative residual
+\[
+ \eta(x)=\frac{\res(x)}{\max\{1,\|x\|\}}
+\]
+may be tested at every actual outer iterate, after the final
+acceptance decision. It tends to zero at the checkpoints covered by
+Theorem~\ref{thm:stationarity}. A successful intermediate-point test
+is a valid finite-tolerance certificate for that point.
+For $q>1$, the theorem does not prove stationarity of all unchecked
+intermediate accumulation points. For $q=1$, all completed outer
+iterates are checkpoints.
+
+\paragraph{No unique-limit or minimizer claim.}
+The theorem proves vanishing checkpoint residuals and KKT
+accumulation points. It does not establish convergence of the
+entire checkpoint sequence to one point, nor local or global
+minimality. Such conclusions require additional arguments.
+The constants can be poor for tiny $\xi$; the positive value of
+$\xi$ provides mathematical compactness without making the joint
+CP objective strongly convex.
+
+\paragraph{Native failures and finite budgets.}
+The theorem concerns the ideal checkpoint process. Native
+termination before a complete window, a numerical exception, a
+finite backtracking cap, or an iteration/time budget can interrupt
+a software run. Unless the returned point passes the KKT test,
+such an exit must not be labelled KKT convergence. If a certified
+reference has already been constructed and no valid candidate
+can be produced, selecting that reference preserves
+\eqref{eq:checkpoint-progress}; continuing an infinite theoretical
+process still requires subsequent windows to be defined.
+
+\paragraph{Finite-precision certification.}
+Implement \eqref{eq:native-certificate} and
+\eqref{eq:pg-certificate} by comparing the observed objective
+decrease with the required decrease. Comparing only against
+$F_0-\delta_\alpha$ can lose the required decrease through
+cancellation. A nonfinite projected-trial objective is a rejected
+backtracking trial; unexpected errors and budget interruptions
+remain explicit exits. Numerical zero displacement or underflow
+of the required decrease at a non-KKT checkpoint must not be
+reported as a valid progress certificate. These implementation
+checks do not turn exact-arithmetic theorems into guarantees
+against arbitrary floating-point error.
+
+\paragraph{Cost and reproducibility.}
+The checkpoint gradient and a feasible native proposal's objective
+can be reused. If the native certificate succeeds at the first
+trial, only vector projection and norm arithmetic are added.
+Otherwise the certificate requires one or more projected-trial
+objective evaluations. A gradient at a selected reference must
+correspond to that exact reference whenever it becomes an actual
+iterate. All certificate work belongs in solver runtime and work
+counters. Record the accepted $\alpha_s$, native versus
+projected-gradient reference choice, required and observed
+reference decrease, backtracking count, and window rejection.
+
+\section{Suggested integration into the manuscript}
+
+Keep the original BCD-reference theorem for the alternating
+implementation. For the all-at-once extension, state
+Theorem~\ref{thm:stationarity} as a separate result, supported by
+the explicit reference certificate above. Describe GN and
+L-BFGS-B as whole-variable candidate generators, and distinguish
+the native-only experimental safeguard from this certified
+reference policy in configurations, figures, and saved results.
+The theorem must be associated only with runs that enable the
+certified reference and checkpoint safeguard.
+
+\end{document}

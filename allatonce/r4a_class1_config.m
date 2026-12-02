@@ -21,6 +21,7 @@ cfg.stop_tolerance=1e-6;
 cfg.kkt_target=cfg.stop_tolerance;
 cfg.halpern_safeguard=false; % true: periodic checkpoint acceptance for H variants.
 cfg.check_interval=5;       % q; KKT is still checked at EVERY actual iterate.
+cfg.window_reference='certified_pg'; % Checkpoint progress certificate; 'native' is legacy exploratory mode.
 cfg.store_trace_factors=false; % Scalar histories, initial/final factors only.
 cfg.trace=true;
 cfg.resume=true;

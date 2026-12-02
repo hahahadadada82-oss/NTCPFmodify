@@ -35,6 +35,21 @@ if ~(isnumeric(q) && isreal(q) && isscalar(q) && isfinite(q) && ...
     error('R4A:WindowOptions','check_interval must be a positive integer; use halpern_safeguard=false to disable checks.');
 end
 opts.check_interval=double(q);
+if ~isfield(opts,'window_reference'), opts.window_reference='certified_pg'; end
+value=opts.window_reference;
+if ~((ischar(value) && isrow(value)) || (isstring(value) && isscalar(value)))
+    error('R4A:WindowOptions','window_reference must be certified_pg or native.');
+end
+opts.window_reference=lower(char(value));
+if ~any(strcmp(opts.window_reference,{'certified_pg','native'}))
+    error('R4A:WindowOptions','window_reference must be certified_pg or native.');
+end
+if enabled && strcmp(opts.window_reference,'certified_pg') && isfield(opts,'xi')
+    if ~(isnumeric(opts.xi) && isreal(opts.xi) && isscalar(opts.xi) && ...
+            isfinite(opts.xi) && opts.xi>0)
+        error('R4A:CertifiedXi','The certified checkpoint configuration requires fixed xi>0.');
+    end
+end
 opts.halpern_safeguard=enabled;
 opts.acceptance='always';
 if enabled, opts.acceptance='periodic_window'; end

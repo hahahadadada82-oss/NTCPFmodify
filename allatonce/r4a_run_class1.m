@@ -66,7 +66,8 @@ end
 fprintf('Class 1 extension [%d %d %d], rank %d, %s cosine target %.6g.\n', ...
     cfg.cases.dims,cfg.cases.rank,collinearity_mode,cfg.cases.collinearity);
 if cfg.halpern_safeguard
-    fprintf('Halpern acceptance: periodic window q=%d; KKT at every actual iterate.\n',cfg.check_interval);
+    fprintf('Halpern acceptance: periodic window q=%d; reference=%s; KKT at every actual iterate.\n', ...
+        cfg.check_interval,cfg.window_reference);
 else
     fprintf('Halpern acceptance: always (unchecked); KKT at every actual iterate.\n');
 end

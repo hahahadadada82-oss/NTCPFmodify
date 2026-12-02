@@ -47,8 +47,10 @@ settings.max_time = 60;                % 每个方法/instance/初值的秒数�
 settings.kkt_tolerance = 1e-6;         % 所有方法在每个实际迭代点检查相同的正则化 KKT
 settings.halpern_safeguard = false;    % true：启用 sliding-window 周期检查；false：直接接受加速点
 settings.check_interval = 5;          % q：每 q 个外层迭代点检查一次；q=1 即每步检查
+settings.window_reference = 'certified_pg'; % 参考步进展证书；'native' 保留旧实验策略但没有新增的KKT保证
 % 窗口检查决定是否接受加速；KKT 停机检查始终每步执行。
-% 检查失败时采用从上一个检查点出发的首次基础更新，不回退到上一个检查点。
+% certified_pg：首次基础更新满足最低下降量时直接复用；否则用带回溯的全变量投影梯度参考步。
+% 窗口检查失败时采用该参考点。证书的梯度复用检查点已经计算的 KKT 梯度。
 % 原生 GN 信赖域 / L-BFGS-B 线搜索仍属于基础更新 T。
 
 % D. 方法选择
@@ -259,8 +261,13 @@ for k=1:numel(values)
     end
     cfg.cases.name = [label,'_',case_tag];
     cfg.experiment = 'whole_variable_halpern_manual_v1';
+    reference_mode=lower(u_text(s.window_reference,'window_reference',false));
+    assert(any(strcmp(reference_mode,{'certified_pg','native'})), ...
+        'R4U:WindowReference','window_reference must be certified_pg or native.');
     protocol='unchecked';
-    if s.halpern_safeguard, protocol=sprintf('window_q%d',s.check_interval); end
+    if s.halpern_safeguard
+        protocol=sprintf('window_q%d_%s',s.check_interval,reference_mode);
+    end
     cfg.suite = [cfg.cases.name,'_',protocol];
     cfg.datasets = double(s.datasets); cfg.starts = double(s.starts); cfg.seed = double(s.seed);
     cfg.xi = double(s.xi); cfg.normalize_data = normalize;
@@ -277,6 +284,7 @@ for k=1:numel(values)
     cfg.source_class_dir = source_dir;
     cfg.halpern_safeguard = s.halpern_safeguard;
     cfg.check_interval = double(s.check_interval);
+    cfg.window_reference = reference_mode;
     cfg.trace = true; cfg.store_trace_factors = false; cfg.resume = true;
     cfg = r4a_options(cfg);
     if isempty(explicit_output)
@@ -370,7 +378,10 @@ fprintf('%d instances x %d shared starts x %d methods = %d solver runs.\n', ...
 fprintf('Per run: max_iters=%d; max_time=%g s; KKT=%g at every actual point.\n', ...
     cfg.max_iters,cfg.max_time,cfg.stop_tolerance);
 if cfg.halpern_safeguard
-    fprintf('Halpern acceptance: periodic window q=%d (half-reference-descent test).\n',cfg.check_interval);
+    reference_mode='native';
+    if isfield(cfg,'window_reference'), reference_mode=cfg.window_reference; end
+    fprintf('Halpern acceptance: periodic window q=%d; reference=%s.\n', ...
+        cfg.check_interval,reference_mode);
 else
     fprintf('Halpern acceptance: always (unchecked).\n');
 end

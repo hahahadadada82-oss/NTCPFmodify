@@ -4,9 +4,11 @@ function result = r4a_run_lbfgsb(problem,U0,opts,spec)
 % survives across steps; when H changes x, secants use the actual new x/g.
 % The plain base uses the same gateway with final nonnegative projection
 % (the identity for an already feasible native proposal).
-% A checked window caches the FIRST native base after its checkpoint and
-% applies the paper's half-reference-descent test at the window end. On
-% rejection only the point is replaced; native curvature state is retained.
+% A checked window certifies its reference using projected-gradient
+% progress, retaining the first native base whenever it passes that test.
+% Otherwise a backtracked projected-gradient point becomes the reference.
+% The half-reference-descent test is applied at the window end. Native
+% curvature state is retained when an actual point is replaced.
 opts=r4a_options(opts);
 if ~strcmp(spec.base_method,'L-BFGS-B')
     error('R4A:MethodSpec','This adapter requires base_method=''L-BFGS-B''.');
@@ -18,6 +20,12 @@ end
 guarded=spec.is_halpern && opts.halpern_safeguard;
 acceptance_mode='always';
 if guarded, acceptance_mode='periodic_window'; end
+if guarded && strcmp(opts.window_reference,'certified_pg')
+    assert(isfinite(problem.xi) && problem.xi>0,'R4A:CertifiedXi', ...
+        'The certified checkpoint theorem requires fixed xi>0.');
+end
+window_reference='none';
+if guarded, window_reference=opts.window_reference; end
 x0=r4_validate_start(U0,problem);
 run_timer=tic;
 work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
@@ -25,7 +33,10 @@ work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'preconditioner_applications',0,'iterations',0,'kkt_checks',0, ...
     'halpern_calls',0,'halpern_changed_steps',0,'coefficient_fallbacks',0, ...
     'native_base_projections',0,'native_base_negative_coordinates',0, ...
-    'window_checks',0,'window_rejections',0,'window_reference_reuses',0);
+    'window_checks',0,'window_rejections',0,'window_reference_reuses',0, ...
+    'reference_certifications',0,'reference_pg_evaluations',0, ...
+    'reference_backtracks',0,'reference_pg_fallbacks',0, ...
+    'reference_native_certified',0);
 trace=struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[], ...
     'is_accepted',false(0,1),'is_checkpoint',false(0,1));
 if opts.store_trace_factors,trace.x=zeros(numel(x0),0);end
@@ -37,9 +48,14 @@ history=struct('iteration',[],'lambda',[],'gamma',[],'base_F',[], ...
 window_history=struct('iteration',[],'checkpoint_iteration',[], ...
     'reference_iteration',[],'checkpoint_F',[],'reference_F',[], ...
     'candidate_F',[],'threshold_F',[],'actual_F',[], ...
-    'kept_candidate',false(0,1));
+    'kept_candidate',false(0,1),'reference_source',{cell(0,1)}, ...
+    'reference_alpha',[],'reference_required_decrease',[], ...
+    'reference_observed_decrease',[],'reference_backtracks',[], ...
+    'reference_pg_objective_evals',[],'reference_residual_norm',[], ...
+    'reference_certified',false(0,1));
 cache=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN);
-reference=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN,'iteration',NaN);
+reference=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN, ...
+    'iteration',NaN,'source','','certificate',struct());
 stop_reason='';native_error=struct('identifier','','message','');
 last_x=x0;previous_base=x0;last_iter=0;
 [last_F,last_g,last_fit]=evaluate(x0);
@@ -123,16 +139,18 @@ details=struct('engine','continuous native L-BFGS-B-C with accepted-step hook', 
     'native_boundary_policy',['Allow finite signed native candidates before projection. ' ...
     'Use the existing projected base inside halpernstep and project the final ' ...
     'actual point. Store the projected base in BF history, or the saved reference ' ...
-    'after a window rejection. Reuse F/g at identical cached points; evaluate a ' ...
-    'projected first-window reference only if raw native feasibility requires it; ' ...
-    'pass that same point and gradient to the native secant update.'], ...
+    'after a window rejection. Reuse F/g at identical cached points; evaluate ' ...
+    'a projected native base if feasibility requires it, and PG certificate ' ...
+    'trials only when the saved native value fails the progress test. Pass ' ...
+    'the actual selected point and gradient to the native secant update.'], ...
     'base_F_definition','Objective at the raw native line-search-accepted base.', ...
     'acceptance_mode',acceptance_mode,'halpern_safeguard',guarded, ...
+    'window_reference',window_reference, ...
     'num_checks',work.window_checks,'num_rollbacks',work.window_rejections, ...
     'check_interval',opts.check_interval,'checkpoint_iters',checkpoint_iters, ...
     'returned_is_checkpoint',guarded && last_iter==checkpoint_iter, ...
-    'window_policy',['When enabled, cache B=T(Z) at the first native accepted step ' ...
-    'after checkpoint Z. Every q accepted steps keep H iff F(H)<=F(Z)+' ...
+    'window_policy',['When enabled, construct the selected reference policy at the ' ...
+    'first native accepted step after checkpoint Z. Every q accepted steps keep H iff F(H)<=F(Z)+' ...
     '0.5*(F(B)-F(Z)); otherwise use cached B. F includes ridge regularization. ' ...
     'Native curvature memory is retained, not rewound. Partial final windows ' ...
     'are not flushed; common KKT is tested at every actual outer point.'], ...
@@ -144,6 +162,20 @@ details=struct('engine','continuous native L-BFGS-B-C with accepted-step hook', 
     'theory_scope',['Exploratory whole-variable extension. The accepted H ' ...
     'point is not asserted to satisfy the native Wolfe conditions or the ' ...
     'paper blockwise safeguarded theorem.']);
+details.reference_certification_policy=['certified_pg: restart alpha=1 each window, ', ...
+    'test F(reference)<=F(Z)-||P_+(Z-alpha*g)-Z||^2/(2*alpha), ', ...
+    'prefer the native reference when certified, otherwise test the PG point ', ...
+    'and halve alpha. native: legacy objective nonincrease only.'];
+details.reference_counter_policy=['reference_certifications and reference_backtracks ', ...
+    'describe completed certifications; reference_pg_evaluations counts every ', ...
+    'started certificate objective callback, including a later aborted search.'];
+if guarded && strcmp(window_reference,'certified_pg')
+    details.theory_scope=['Certified checkpoint theorem: in exact arithmetic with ', ...
+        'xi>0, well-defined feasible candidates and a continuing completed-window ', ...
+        'process, every checkpoint accumulation point is first-order stationary. ', ...
+        'Finite budgets/native or numerical failures are not KKT success; ', ...
+        'no full-sequence, unique-limit or global-optimality claim.'];
+end
 % The shared compact writer drops raw native_output. These eight scalar
 % state counters are useful for checking retained memory and skipped pairs.
 details.native_state_summary=native;
@@ -157,11 +189,17 @@ result=struct('method',spec.id,'method_spec',spec, ...
     'factors',{factors},'trace',trace,'metrics',metrics, ...
     'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
     'work',work,'details',details,'stopping',stopping, ...
-    'halpern_safeguard',guarded,'acceptance_mode',acceptance_mode);
+    'halpern_safeguard',guarded,'acceptance_mode',acceptance_mode, ...
+    'window_reference',window_reference);
 
     function [F,g,fit]=evaluate(x)
         if cache.valid && isequal(x,cache.x)
             F=cache.F;g=cache.g;fit=cache.fit;return;
+        end
+        if reference.valid && isequal(x,reference.x)
+            F=reference.F;g=reference.g;fit=reference.fit;
+            cache=struct('valid',true,'x',x,'F',F,'g',g,'fit',fit);
+            return;
         end
         [F,g,aux]=r4_objective(x,problem);fit=aux.fit;
         work.objective_evals=work.objective_evals+1;
@@ -191,7 +229,7 @@ result=struct('method',spec.id,'method_spec',spec, ...
         % native t+step*d arithmetic can leave a boundary entry slightly
         % negative. halpernstep already projects its base; the BASE control
         % uses the same final nonnegative projection. In checked mode the
-        % first projected base is also the reference saved for this window.
+        % first projected base is considered for the saved window reference.
         negative_entries=nnz(base<0);
         work.native_base_projections=work.native_base_projections+double(negative_entries>0);
         work.native_base_negative_coordinates=work.native_base_negative_coordinates+negative_entries;
@@ -204,16 +242,54 @@ result=struct('method',spec.id,'method_spec',spec, ...
                     reference_F=Fbase;reference_g=gbase;reference_fit=fitbase;
                     work.window_reference_reuses=work.window_reference_reuses+1;
                 else
-                    [reference_F,reference_g,reference_fit]=evaluate(reference_x);
+                    try
+                        [reference_F,reference_g,reference_fit]=evaluate(reference_x);
+                    catch exception
+                        if strcmp(window_reference,'certified_pg') && ...
+                                strcmp(exception.identifier,'R4A:NonfiniteObjective')
+                            reference_F=Inf;reference_g=[];reference_fit=NaN;
+                        else
+                            rethrow(exception);
+                        end
+                    end
                 end
-                % Validate the original reference-descent premise before
-                % committing any point in this window. No relaxed or
-                % alternative threshold is substituted on roundoff.
+                if strcmp(window_reference,'certified_pg')
+                    native_ref=struct('x',reference_x,'F',reference_F);
+                    [chosen,certificate]=r4a_certify_reference( ...
+                        last_x,checkpoint_F,last_g,native_ref,@reference_value);
+                    if strcmp(chosen.source,'projected_gradient')
+                        % The helper's value callback evaluated this exact
+                        % point, so its full F/g/fit are in the one-point cache.
+                        [reference_F,reference_g,reference_fit]=evaluate(chosen.x);
+                        work.reference_pg_fallbacks=work.reference_pg_fallbacks+1;
+                    else
+                        % PG trial values may have replaced cache; retain
+                        % the original native gradient and fit saved above.
+                        work.reference_native_certified=work.reference_native_certified+1;
+                    end
+                    reference_x=chosen.x;
+                    assert(isequal(reference_F,chosen.F),'R4A:ReferenceCache', ...
+                        'Certified reference objective differs from its gradient cache.');
+                    reference_source=chosen.source;
+                    work.reference_certifications=work.reference_certifications+1;
+                    work.reference_backtracks=work.reference_backtracks+certificate.backtracks;
+                else
+                    reference_source='native';
+                    certificate=struct('alpha',NaN,'required_decrease',NaN, ...
+                        'observed_decrease',checkpoint_F-reference_F, ...
+                        'backtracks',0,'pg_objective_evals',0,'native_reused',true, ...
+                        'residual_norm',NaN,'certified',false);
+                end
+                % Both policies must satisfy the half-descent rule's
+                % nonincrease premise; certified_pg also supplies a uniform
+                % stationarity-detecting projected-gradient certificate.
                 r4a_window_decision(checkpoint_F,reference_F,reference_F);
             catch exception
                 switch exception.identifier
-                    case 'R4A:ReferenceRoundoff'
+                    case {'R4A:ReferenceRoundoff','R4A:CertificateRoundoff'}
                         stop_reason='reference_roundoff_limit';
+                    case 'R4A:CertificateFailure'
+                        stop_reason='reference_certificate_failure';
                     case 'R4A:ReferenceIncrease'
                         stop_reason='reference_increase';
                     case {'R4A:ReferenceNonfinite','R4A:NonfiniteObjective'}
@@ -226,7 +302,8 @@ result=struct('method',spec.id,'method_spec',spec, ...
                 return;
             end
             reference=struct('valid',true,'x',reference_x,'F',reference_F, ...
-                'g',reference_g,'fit',reference_fit,'iteration',k);
+                'g',reference_g,'fit',reference_fit,'iteration',k, ...
+                'source',reference_source,'certificate',certificate);
         end
 
         scheduled_check=guarded && mod(k,opts.check_interval)==0;
@@ -278,6 +355,14 @@ result=struct('method',spec.id,'method_spec',spec, ...
             window_history.threshold_F(end+1,1)=threshold_F;
             window_history.actual_F(end+1,1)=Fnew;
             window_history.kept_candidate(end+1,1)=keep_candidate;
+            window_history.reference_source{end+1,1}=reference.source;
+            window_history.reference_alpha(end+1,1)=reference.certificate.alpha;
+            window_history.reference_required_decrease(end+1,1)=reference.certificate.required_decrease;
+            window_history.reference_observed_decrease(end+1,1)=reference.certificate.observed_decrease;
+            window_history.reference_backtracks(end+1,1)=reference.certificate.backtracks;
+            window_history.reference_pg_objective_evals(end+1,1)=reference.certificate.pg_objective_evals;
+            window_history.reference_residual_norm(end+1,1)=reference.certificate.residual_norm;
+            window_history.reference_certified(end+1,1)=reference.certificate.certified;
             checkpoint_iter=k;checkpoint_F=Fnew;
             checkpoint_iters(end+1,1)=k;
             reference.valid=false;
@@ -286,6 +371,9 @@ result=struct('method',spec.id,'method_spec',spec, ...
         % window rejection. A partial final window is never flushed.
         [common_stop,stopping]=ntcpf_kkt_test(xnew,gnew,opts.stop_tolerance);
         work.kkt_checks=work.kkt_checks+1;
+        % A reference search may have visited PG trials while the actual
+        % candidate remained the native base. Publish the actual F/g cache.
+        cache=struct('valid',true,'x',xnew,'F',Fnew,'g',gnew,'fit',fitnew);
         changed=~isequal(xnew,base);
         last_x=xnew;last_F=Fnew;last_g=gnew;last_fit=fitnew;last_iter=k;
         if scheduled_check && ~keep_candidate
@@ -316,6 +404,23 @@ result=struct('method',spec.id,'method_spec',spec, ...
         elseif toc(run_timer)>=opts.max_time
             stop_reason='time_limit';stop=true;
         end
+    end
+
+    function F=reference_value(x)
+        check_time();
+        work.reference_pg_evaluations=work.reference_pg_evaluations+1;
+        try
+            F=evaluate(x);
+        catch exception
+            if strcmp(exception.identifier,'R4A:NonfiniteObjective')
+                % The certificate helper can shrink the projected-gradient
+                % step after an overflowing trial; no failed trial is used.
+                F=Inf;
+            else
+                rethrow(exception);
+            end
+        end
+        check_time();
     end
 
     function check_time()

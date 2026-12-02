@@ -4,14 +4,23 @@ function result = r4a_run_gn(problem,U0,opts,spec)
 % trust-region trials are never treated as outer Halpern iterations. The
 % native loop/radius persist; every actual outer point gets a fresh or
 % exactly reused regularized gradient and the common projected-KKT test.
-% Optional periodic checks compare with the FIRST feasible native base from
-% the preceding checkpoint. A rollback restores that point, not native
-% trust-region history; only its vector and objective are cached per window.
+% Optional periodic checks use a reference constructed at the FIRST native
+% accepted step after the checkpoint. certified_pg requires a projected-
+% gradient progress certificate and otherwise substitutes a backtracked PG
+% reference; native retains the legacy decrease-only reference. A rollback
+% restores the chosen point, not native trust-region history. Only its
+% vector and scalar certificate are retained across the window.
 opts=r4a_options(opts);
 assert(strcmp(spec.base_method,'GN'),'R4A:GNMethod','Expected a GN method spec.');
 guarded=spec.is_halpern && opts.halpern_safeguard;
 acceptance_mode='always';
 if guarded, acceptance_mode='periodic_window'; end
+if guarded && strcmp(opts.window_reference,'certified_pg')
+    assert(isfinite(problem.xi) && problem.xi>0,'R4A:CertifiedXi', ...
+        'The certified checkpoint theorem requires fixed xi>0.');
+end
+window_reference='none';
+if guarded, window_reference=opts.window_reference; end
 r4_dependencies({'GN'},true);
 x0=r4_validate_start(U0,problem);
 incoming_path=path;
@@ -34,14 +43,21 @@ work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'preconditioner_applications',0,'iterations',0,'kkt_checks',0, ...
     'gradient_cache_hits',0,'halpern_calls',0,'coefficient_fallbacks',0, ...
     'acceleration_accepted',0,'acceleration_rejected',0, ...
-    'window_checks',0,'window_rejections',0,'window_reference_reuses',0);
+    'window_checks',0,'window_rejections',0,'window_reference_reuses',0, ...
+    'reference_certifications',0,'reference_pg_evaluations',0, ...
+    'reference_backtracks',0,'reference_pg_fallbacks',0, ...
+    'reference_native_certified',0);
 history=struct('lambda',[],'gamma',[],'native_iteration',[],'coefficient_fallback',false(0,1), ...
     'halpern_accepted',false(0,1),'base_F',[],'candidate_F',[], ...
     'actual_F',[],'base_step_norm',[],'correction_norm',[]);
 window_history=struct('iteration',[],'checkpoint_iteration',[], ...
     'reference_iteration',[],'checkpoint_F',[],'reference_F',[], ...
     'candidate_F',[],'threshold_F',[],'actual_F',[], ...
-    'kept_candidate',false(0,1));
+    'kept_candidate',false(0,1),'reference_alpha',[], ...
+    'reference_required_decrease',[],'reference_observed_decrease',[], ...
+    'reference_backtracks',[],'reference_pg_objective_evals',[], ...
+    'reference_residual_norm',[],'reference_certified',false(0,1));
+window_history.reference_source=cell(0,1);
 last_x=x0; previous_base=x0; accepted=0; stop_reason='';
 native_output=struct; native_status='not_called';
 eval_x=[]; eval_F=NaN; eval_fit=NaN; eval_residual=[];
@@ -51,6 +67,10 @@ preconditioner=cell(1,problem.order); shift_max=0;
 last_fit=aux.fit;
 checkpoint_iter=0; checkpoint_F=last_F;
 reference_x=[]; reference_F=NaN; reference_iter=NaN;
+reference_source='native';
+reference_certificate=struct('alpha',NaN,'required_decrease',NaN, ...
+    'observed_decrease',NaN,'backtracks',0,'pg_objective_evals',0, ...
+    'residual_norm',NaN,'certified',false);
 work.objective_evals=1; work.gradient_evals=1;
 work.mttkrp_calls=aux.mttkrp_count; work.reconstructions=aux.reconstructions;
 [initial_stop,stopping]=ntcpf_kkt_test(x0,last_g,opts.stop_tolerance);
@@ -116,7 +136,7 @@ details=struct('engine','Tensorlab nlsb_gndl with whole-variable accepted-step h
     'validation_policy','Untimed final independent metrics do not change timed trace or stopping status.', ...
     'history',history,'acceptance_mode',acceptance_mode, ...
     'base_F_definition','Objective at the raw native trust-region-accepted base.', ...
-    'halpern_safeguard',guarded, ...
+    'halpern_safeguard',guarded,'window_reference',window_reference, ...
     'theory_scope',['Exploratory whole-variable extension. Native trust-region acceptance ', ...
     'applies to the base proposal; it is not asserted for the unchecked Halpern point. ', ...
     'The paper blockwise safeguarded theorem is not automatically transferred.']);
@@ -128,17 +148,29 @@ details.check_interval=opts.check_interval;
 details.checkpoint_iters=[0;window_history.iteration(:)];
 details.returned_is_checkpoint=guarded && accepted==checkpoint_iter;
 details.window_policy=['At each complete q-step window, compare the candidate with ', ...
-    'F(checkpoint)+0.5*(F(first feasible native base from checkpoint)-F(checkpoint)). ', ...
-    'A failed test returns that cached base. KKT is tested at every actual point; ', ...
+    'F(checkpoint)+0.5*(F(reference)-F(checkpoint)). A failed test returns the ', ...
+    'cached reference. certified_pg uses the native reference only when its ', ...
+    'decrease passes a projected-gradient certificate; otherwise a backtracked ', ...
+    'projected-gradient point supplies that reference. native is decrease-only. ', ...
+    'KKT is tested at every actual point; ', ...
     'termination inside a window does not force an additional check.'];
 details.window_state_policy=['The native GN loop and trust-region radius are not rewound ', ...
     'on rollback. Objective, residual and gradient are synchronized to the chosen point; ', ...
     'Halpern previous-base history is reset to the cached reference after rollback.'];
+details.reference_certificate_constants=struct('alpha0',1,'sigma',0.5,'shrink',0.5);
+if guarded && strcmp(window_reference,'certified_pg')
+    details.theory_scope=['Certified-reference checkpoint theorem: in exact arithmetic ', ...
+        'with fixed xi>0 and well-defined feasible candidate windows, every cluster ', ...
+        'point of an infinite completed checkpoint sequence is KKT. The claim ', ...
+        'does not cover unchecked intermediate points, budget exits, numerical ', ...
+        'failures or native stagnation before completing a candidate window.'];
+end
 details.trace_storage=struct('enabled',opts.store_trace_factors,'overhead_in_runtime',true);
 result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metrics, ...
     'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
     'work',work,'details',details,'stopping',stopping,'method_spec',spec, ...
-    'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',acceptance_mode);
+    'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',acceptance_mode, ...
+    'window_reference',window_reference);
 
     function F=objective(U)
         check_time(); U=real_factors(U); x=r4_pack(U);
@@ -170,6 +202,23 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         if any(~isfinite(g)), error('R4A:NonfiniteGradient','GN evaluated a nonfinite gradient.'); end
     end
 
+    function F=reference_value(x)
+        % Track all PG trial objectives, including a trial that overflows
+        % or exhausts the budget. No second full residual is retained.
+        check_time();
+        work.reference_pg_evaluations=work.reference_pg_evaluations+1;
+        try
+            F=objective(r4_unpack(x,problem));
+        catch exception
+            if strcmp(exception.identifier,'R4A:NonfiniteObjective')
+                F=Inf; % Reject this PG trial and let the helper halve alpha.
+            else
+                rethrow(exception);
+            end
+        end
+        check_time();
+    end
+
     function [actual_U,actual_F,changed]=accepted_step(old_U,base_U,base_F,native_k)
         check_time(); old_x=r4_pack(real_factors(old_U));
         base_U=real_factors(base_U); base=r4_pack(base_U);
@@ -190,20 +239,46 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
                     reference_F=objective(r4_unpack(reference_x,problem));
                 catch exception
                     if strcmp(exception.identifier,'R4A:NonfiniteObjective')
-                        stop_reason='reference_nonfinite';
-                        error('R4A:ControlledStop','The feasible window reference has nonfinite objective.');
+                        if strcmp(window_reference,'certified_pg')
+                            reference_F=Inf;
+                        else
+                            stop_reason='reference_nonfinite';
+                            error('R4A:ControlledStop','The feasible window reference has nonfinite objective.');
+                        end
+                    else
+                        rethrow(exception);
                     end
-                    rethrow(exception);
                 end
             end
-            % Validate before advancing away from the checkpoint. A failed
-            % reference is never committed as a new actual outer point.
+            reference_source='native';
+            reference_certificate=struct('alpha',NaN,'required_decrease',NaN, ...
+                'observed_decrease',checkpoint_F-reference_F,'backtracks',0, ...
+                'pg_objective_evals',0,'residual_norm',NaN,'certified',false);
+            % A certified reference must link decrease to a checkpoint PG
+            % residual. last_g is already the gradient at this checkpoint.
+            % Legacy native mode retains its former descent-only premise.
             try
+                if strcmp(window_reference,'certified_pg')
+                    native_reference=struct('x',reference_x,'F',reference_F);
+                    [certified_reference,reference_certificate]=r4a_certify_reference( ...
+                        last_x,checkpoint_F,last_g,native_reference,@reference_value);
+                    reference_x=certified_reference.x;
+                    reference_F=certified_reference.F;
+                    reference_source=certified_reference.source;
+                    work.reference_certifications=work.reference_certifications+1;
+                    work.reference_backtracks=work.reference_backtracks+reference_certificate.backtracks;
+                    work.reference_pg_fallbacks=work.reference_pg_fallbacks+ ...
+                        double(strcmp(reference_source,'projected_gradient'));
+                    work.reference_native_certified=work.reference_native_certified+ ...
+                        double(strcmp(reference_source,'native'));
+                end
                 r4a_window_decision(checkpoint_F,reference_F,reference_F);
             catch exception
                 switch exception.identifier
-                    case 'R4A:ReferenceRoundoff'
+                    case {'R4A:ReferenceRoundoff','R4A:CertificateRoundoff'}
                         stop_reason='reference_roundoff_limit';
+                    case 'R4A:CertificateFailure'
+                        stop_reason='reference_certificate_failure';
                     case 'R4A:ReferenceIncrease'
                         stop_reason='reference_increase';
                     case 'R4A:ReferenceNonfinite'
@@ -246,13 +321,10 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         keep_candidate=true; threshold_F=NaN;
         if check_now
             [keep_candidate,threshold_F]=r4a_window_decision(checkpoint_F,reference_F,candidate_F);
-            work.window_checks=work.window_checks+1;
             if ~keep_candidate
                 actual_x=reference_x;
                 actual_U=r4_unpack(actual_x,problem);
                 halpern_accepted=false;
-                work.window_rejections=work.window_rejections+1;
-                work.acceleration_rejected=work.acceleration_rejected+1;
             end
         end
         changed=~isequal(actual_x,base);
@@ -261,7 +333,6 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         if ~isequal(actual_x,eval_x)
             objective(actual_U);
         end
-        if halpern_accepted, work.acceleration_accepted=work.acceleration_accepted+1; end
         if isequal(actual_x,last_x)
             g=last_g; work.gradient_cache_hits=work.gradient_cache_hits+1;
         else
@@ -269,6 +340,17 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         end
         [common_stop,next_stopping]=ntcpf_kkt_test(actual_x,g,opts.stop_tolerance);
         work.kkt_checks=work.kkt_checks+1;
+        % Count a completed check only after the actual F/g are ready.
+        % A timed residual/gradient evaluation above can abort the proposed
+        % transition; in that case no checkpoint history row is committed.
+        if halpern_accepted, work.acceleration_accepted=work.acceleration_accepted+1; end
+        if check_now
+            work.window_checks=work.window_checks+1;
+            if ~keep_candidate
+                work.window_rejections=work.window_rejections+1;
+                work.acceleration_rejected=work.acceleration_rejected+1;
+            end
+        end
         history.lambda(end+1,1)=coefficient.beta;
         history.gamma(end+1,1)=coefficient.gamma;
         history.native_iteration(end+1,1)=native_k;
@@ -289,6 +371,14 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
             window_history.threshold_F(end+1,1)=threshold_F;
             window_history.actual_F(end+1,1)=eval_F;
             window_history.kept_candidate(end+1,1)=keep_candidate;
+            window_history.reference_source{end+1,1}=reference_source;
+            window_history.reference_alpha(end+1,1)=reference_certificate.alpha;
+            window_history.reference_required_decrease(end+1,1)=reference_certificate.required_decrease;
+            window_history.reference_observed_decrease(end+1,1)=reference_certificate.observed_decrease;
+            window_history.reference_backtracks(end+1,1)=reference_certificate.backtracks;
+            window_history.reference_pg_objective_evals(end+1,1)=reference_certificate.pg_objective_evals;
+            window_history.reference_residual_norm(end+1,1)=reference_certificate.residual_norm;
+            window_history.reference_certified(end+1,1)=reference_certificate.certified;
             checkpoint_iter=k; checkpoint_F=eval_F;
         end
         if check_now && ~keep_candidate
