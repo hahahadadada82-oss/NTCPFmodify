@@ -78,7 +78,7 @@ settings.recovery_threshold = 1e-8;     % 无噪声相对重构误差阈值
 
 % F. 子求解器参数：AHALS 原有内层更新保持不变
 settings.inner_iters = 500;            % AHALS/HER 内层最大扫描次数
-settings.inner_tolerance = 0.1;        % 保留原内层 Frobenius 范数变化比例，当前内核固定为0.1
+settings.inner_tolerance = 0.1;        % 内层 Frobenius 范数变化比例；可改为0.01，代码内部平方
 settings.lbfgs_memory = 10;
 settings.cg_max_iters = 15;
 settings.cg_tol = 1e-6;
@@ -220,7 +220,7 @@ validateattributes(s.noise_levels,{'numeric'},{'real','finite','vector','numel',
 validateattributes(s.zero_fraction,{'numeric'},{'real','finite','scalar','>=',0,'<',1},mfilename,'zero_fraction');
 native_integer_fields={'max_iters','inner_iters','lbfgs_memory','cg_max_iters'};
 validateattributes(s.inner_tolerance,{'numeric'}, ...
-    {'real','finite','scalar','positive'},mfilename,'inner_tolerance');
+    {'real','finite','scalar','>=',0,'<=',1},mfilename,'inner_tolerance');
 for j=1:numel(native_integer_fields)
     name=native_integer_fields{j};
     validateattributes(s.(name),{'numeric'},{'real','finite','scalar','integer','positive','<=',double(intmax('int32'))},mfilename,name);
@@ -271,11 +271,6 @@ if ~isempty(source_dir)
         'source_class_dir must contain a compatible manifest and completed runs.');
 end
 methods = u_methods(s);
-selected_bases=u_bases(methods);
-if any(ismember(selected_bases,{'AHALS','HER'}))
-    assert(s.inner_tolerance==0.1,'R4U:InnerTolerance', ...
-        'The preserved AHALS kernel uses inner_tolerance=0.1. Other values are not silently ignored.');
-end
 cfgs = cell(1,numel(values));
 stamp = datestr(now,'yyyymmdd_HHMMSS');
 for k=1:numel(values)

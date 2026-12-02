@@ -1,6 +1,6 @@
 > **2026-12-01 当前协议更新：下文保留为前轮修稿讨论档案，不是当前代码说明。**
-> 当前 `BCD_blkUpdt` 保留五参数单输出结构和 ridge 坐标公式，采用 Gillis–Glineur §3.2、Algorithm 3 的动态范数比停止条件。ridge 分子含 `-xi*V`，允许零边界解，`xi=0` 零曲率平坦列保留。
-> `inner_tolerance=0.1` 表示相邻更新Frobenius范数不超过首轮的0.1即停止，包含等号与首轮零更新退出；平方量实现阈值为0.01。其他值报错，`inner_iters=500`保留固定上限，没有照搬论文成本上限，不能称为完整复现原文算法。版本为 `ridge_ahals_norm_update_v1`，停止规则为 `ahals_norm_update_ratio_v1`；[文献与定义](../README.md#inner-ahals-stopping-rule)。
+> 当前 `BCD_blkUpdt` 保留五参数调用兼容性（默认阈值0.1）和单输出，新增可选第六参数传入范数比例，ridge 坐标公式保持。内层采用 Gillis–Glineur §3.2、Algorithm 3 的动态范数比停止条件。ridge 分子含 `-xi*V`，允许零边界解，`xi=0` 零曲率平坦列保留。
+> `inner_tolerance=0.1` 表示相邻更新Frobenius范数不超过首轮的0.1即停止，包含等号与首轮零更新退出；平方量实现阈值为0.01。现在允许配置 `[0,1]` 内的比例，例如0.01对应平方阈值1e-4，实际值传入AHALS/HER/AHALS-H并写入结果。`inner_iters=500`保留默认固定上限，没有照搬论文成本上限，不能称为完整复现原文算法。阈值改变后另建结果目录，不能混写默认0.1批次。版本为 `ridge_ahals_norm_update_v1`，停止规则为 `ahals_norm_update_ratio_v1`；[文献与定义](../README.md#inner-ahals-stopping-rule)。
 > 原LaTeX的全局求解目标为 `F_xi=f_data+xi/2*sum||U||²`，所有求解、接受/回退和KKT针对该目标。评价终点质量使用未正则化 `f_data`，`F_xi`另作求解目标记录。
 > 下文 exact-ridge / positive-xi reference 的推导及相关验证属于注明的前轮版本；公式匹配和内层停止条件不自动证明外层全部条件，也不代表本次 MATLAB 数值验证已完成。此前“恢复分母-only原文件”和“固定平方更新量比例0.1”的中间说明均已被当前明确指示替代。
 > 当前检查为 `r4_check_regularized_ahals`，`r4_check_original_ahals`仅兼容转发，需要在实际 MATLAB 环境运行；本说明不改写作者原收敛证明。

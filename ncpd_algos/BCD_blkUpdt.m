@@ -1,21 +1,30 @@
-function A = BCD_blkUpdt( xi, A, Q, P, itermax)
+function A = BCD_blkUpdt( xi, A, Q, P, itermax, inner_tolerance)
 % This code is written by Andersen Man Shun Ang.
 % Perform a block update on block A for BCD and herBCD
 % Ridge correction: solve 0.5*||M-A*K'||_F^2 + 0.5*xi*||A||_F^2.
-% Preserve the five-input interface and cyclic coordinate updates. Inner
-% stopping follows Gillis--Glineur (2012), Eq. (3.2)/Algorithm 3, with a
-% Frobenius-norm ratio of 0.1. P=M*K and Q=K'*K do NOT contain xi.
+% Five-input calls retain the default norm ratio 0.1. The optional sixth
+% input sets the relative Frobenius-norm ratio in [0,1]. Cyclic coordinate
+% updates are unchanged. Inner stopping follows Gillis--Glineur (2012),
+% Eq. (3.2)/Algorithm 3. P=M*K and Q=K'*K do NOT contain xi.
 % === INPATS ==============================================================
 % A        : the block variable 
 % Q,P      : coefficients used for updating A
 % itermax  : max number of iterarion for this block update
+% inner_tolerance : optional norm-change ratio, default 0.1; squared internally
 % === OUTPUTS =============================================================
 % A
-A  = nnlsHALSupdt_jec(xi, Q,P',A',itermax)';   
+if nargin<6, inner_tolerance=0.1; end
+if ~isnumeric(inner_tolerance) || ~isreal(inner_tolerance) || ...
+        ~isscalar(inner_tolerance) || ~isfinite(inner_tolerance) || ...
+        inner_tolerance<0 || inner_tolerance>1
+    error('BCD_blkUpdt:InnerTolerance', ...
+        'inner_tolerance must be a real finite scalar in [0,1]; it is a norm ratio.');
+end
+A  = nnlsHALSupdt_jec(xi, Q,P',A',itermax,double(inner_tolerance))';
 end
 
 %%
-function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
+function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter,delta)
     % Computes an approximate sol of 
     %       min_{V >= 0} 0.5*||M-UV||_F^2 + 0.5*xi*||V||_F^2
     % using cyclic coordinate updates. 
@@ -46,12 +55,14 @@ function V = nnlsHALSupdt_jec(xi, UtU,UtM,V,maxiter)
     end
     
     % Gillis--Glineur (2012), Eq. (3.2) and Algorithm 3:
-    % ||V^i-V^(i-1)||_F <= delta*||V^1-V^0||_F, delta=0.1.
+    % ||V^i-V^(i-1)||_F <= delta*||V^1-V^0||_F.
     % Each row is updated once per sweep, so nodelta accumulates its squared
-    % Frobenius change. Compare with delta^2 (=0.01), not delta.
+    % Frobenius change. Compare with delta^2, not delta. For delta=0.01,
+    % the squared-change threshold is 1e-4; delta=0.1 gives 0.01.
     % maxiter remains the caller's cap (500 in the formal experiments),
     % rather than the paper's cost-based floor(1+alpha*rho) cap.
-    delta = 0.1; % Relative Frobenius-norm threshold, not a squared ratio.
+    % delta=0 stops only at zero recorded change (or the scan cap);
+    % delta=1 stops after the first complete scan.
     eps0  = 0;
     for i = 1:maxiter
     nodelta = 0; 

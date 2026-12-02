@@ -15,7 +15,8 @@ run('run_experiments.m');
 统一入口支持原 AHALS/HER、全变量 GN/L-BFGS-B，以及三个基础算法各自的
 HA/HFA/HFB × N/E/R × BF/AF。默认 58 个配置；加入 HC 时各基础算法只增加一个
 代表，共 61 个。原 23 配置及仅 GN/L-BFGS-B 的 38 配置也可在同一文件中选择。
-AHALS 的 ridge 列更新及其 0.1 内层范数停止规则保持不变。
+AHALS 的 ridge 列更新保持不变；内层范数比例由 `settings.inner_tolerance` 配置，默认 `0.1`。
+例如设置 `settings.inner_tolerance=0.01`，内核就按范数比例 `0.01` 判断，平方量阈值为 `1e-4`。
 
 默认启用 `halpern_safeguard=true`、`check_interval=5`。AHALS 保留原精确列扫描参考；
 GN/L-BFGS-B 使用带下降证书的参考点，并在原生算法非 KKT 退出后继续认证投影梯度检查点。
@@ -73,11 +74,13 @@ HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个�
 十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
 MATLAB 数值实验仍需在作者的实验环境运行。
 
-当前内层 `BCD_blkUpdt` 保留五参数、单输出结构和 ridge 坐标公式：分子包含
+当前内层 `BCD_blkUpdt` 保留五参数调用的兼容性，新增可选第六参数传入内层阈值，仍为单输出。ridge 坐标公式的分子包含
 `-xi*V`，允许真实零边界解，`xi=0` 的零曲率平坦列保留。内层停止采用
 Gillis–Glineur A-HALS 论文 §3.2、Algorithm 3 的相邻更新**Frobenius 范数比**：
-本轮更新量不超过首轮的 0.1 时停止（包含等号）；首轮更新量为零时立即结束。
-比较平方量时阈值为 `0.1^2=0.01`。`inner_tolerance=0.1` 固定，其他值报错。
+本轮更新量不超过首轮的 `inner_tolerance` 倍时停止（包含等号）；首轮更新量为零时立即结束。
+默认比例为 `0.1`，比较平方量时使用 `0.1^2=0.01`。阈值允许在 `[0,1]` 内配置，
+并记录实际使用值；`0.01` 对应平方量阈值 `1e-4`。该参数作用于 AHALS、HER 及 AHALS-H 的
+候选子问题求解，不改变 GN 的共轭梯度容差或共同外层 KKT 阈值。源码或阈值改变后使用新的结果目录。
 `inner_iters=500` 仍为固定上限，没有照搬论文按计算成本设置的上限。
 详细定义与文献见 [当前内层规则](revision/README.md#inner-ahals-stopping-rule)。内核版本为
 `ridge_ahals_norm_update_v1`，内层停止规则为 `ahals_norm_update_ratio_v1`。

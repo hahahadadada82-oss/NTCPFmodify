@@ -114,7 +114,11 @@ The [checkpoint theorem](manuscript/certified_checkpoint_theorem.tex) describes 
 
 ### AHALS remains the ridge subproblem solver
 
-The current `BCD_blkUpdt` kernel is unchanged by this unified/recovery update. It already implements the manuscript's \(\xi/2\) ridge term: the coordinate curvature is \(\smash{H_{rr}+\xi}\), and its increment numerator includes \(-\xi A_{:r}\). Its projection gives the exact nonnegative minimizer of that column. The finite factor solve uses the norm-change ratio \(0.1\), equivalently squared-change ratio \(0.01\), with the configured cap.
+The ridge coordinate formula in `BCD_blkUpdt` is unchanged. It implements the manuscript's \(\xi/2\) ridge term: the coordinate curvature is \(\smash{H_{rr}+\xi}\), and its increment numerator includes \(-\xi A_{:r}\). Its projection gives the exact nonnegative minimizer of that column. The finite factor solve uses the configurable norm-change ratio `settings.inner_tolerance`, default `0.1`, with the configured scan cap (default `500`).
+
+Set `settings.inner_tolerance=0.01` to stop when the current sweep's Frobenius change is at most `0.01` times the first sweep's change in the same factor solve. The kernel compares squared changes against `inner_tolerance^2`, so this setting uses `1e-4`, not `0.01`, in that comparison. The optional sixth `BCD_blkUpdt` argument carries the ratio; five-argument calls remain valid and default to `0.1`. Real finite values in `[0,1]` are accepted: zero permits early termination only at exactly zero change, while one ends after the first sweep.
+
+The actual ratio is passed to AHALS, HER and AHALS-H and recorded in run metadata. It does not change the GN CG tolerance, L-BFGS-B parameters, or common outer KKT threshold. A tighter ratio can increase inner work. Use a new result directory after source or ratio changes; the original default paper protocol remains `0.1`.
 
 The checkpoint reference requests exactly one scan per factor. It does not claim that a finite AHALS solve exactly minimizes an entire factor NNLS problem. `r4a_check_block` includes the existing independent nonzero-ridge checks in `r4_check_regularized_ahals`.
 

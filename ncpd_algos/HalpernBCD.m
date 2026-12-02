@@ -70,10 +70,10 @@ for i=1:itermax
                 P=ntcpf_mode_rhs(block,Y_mode,candidate{1},candidate{2},candidate{3});
                 base_mttkrp=base_mttkrp+1;
             end
-            % Ridge-consistent AHALS keeps the original five-input interface
-            % and uses the paper's relative norm-change stopping rule.
+            % Ridge-consistent AHALS uses the configured relative norm-change
+            % tolerance. Legacy five-input kernel calls still default to 0.1.
             % It does not return inner sweep counts; do not fabricate them.
-            base=BCD_blkUpdt(xi,candidate{block},Q,P,inneritermax);
+            base=BCD_blkUpdt(xi,candidate{block},Q,P,inneritermax,settings.inner_tolerance);
             base_block_calls=base_block_calls+1;
             base_inner_sweeps=NaN; base_column_updates=NaN;
             coeff_clock=tic;
@@ -278,7 +278,7 @@ out.base_column_updates=base_column_updates; out.reference_column_updates=refere
 out.base_block_calls=base_block_calls;
 out.inner_solver='ridge_ahals_norm_update_v1';
 out.inner_stopping_rule='ahals_norm_update_ratio_v1';
-out.inner_tolerance=0.1;
+out.inner_tolerance=settings.inner_tolerance;
 out.inner_work_counts_available=base_block_calls==0;
 out.mttkrp_counts_complete=counts_complete;
 out.operation_counts_complete=counts_complete && out.inner_work_counts_available;

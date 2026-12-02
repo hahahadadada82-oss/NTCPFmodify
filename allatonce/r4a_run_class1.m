@@ -34,8 +34,8 @@ if any(ismember({specs.base_method},{'AHALS','HER'}))
     if ~isfield(cfg,'inner_iters'), cfg.inner_iters=500; end
     if ~isfield(cfg,'inner_tolerance'), cfg.inner_tolerance=0.1; end
     if ~isfield(cfg,'trace_objective'), cfg.trace_objective=true; end
-    assert(cfg.inner_tolerance==0.1,'R4U:InnerTolerance', ...
-        'The original AHALS inner kernel uses inner_tolerance=0.1.');
+    validateattributes(cfg.inner_tolerance,{'numeric'}, ...
+        {'real','finite','scalar','>=',0,'<=',1},mfilename,'inner_tolerance');
 end
 dependencies=r4a_dependencies(cfg.methods,true);
 engine_signature=engine_identity(dependencies);

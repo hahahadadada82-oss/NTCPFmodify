@@ -43,7 +43,7 @@ result.method_spec=spec; result.halpern_safeguard=safeguard;
 result.acceptance_mode=acceptance_mode;
 result.inner_solver='ridge_ahals_norm_update_v1';
 result.inner_stopping_rule='ahals_norm_update_ratio_v1';
-result.inner_tolerance=0.1;
+result.inner_tolerance=out.inner_tolerance;
 result.trace.t=core_offset+[out.t0,reshape(out.t,1,[])];
 result.trace.F=[out.initial_F,reshape(out.fregu,1,[])];
 result.trace.fit=[out.f0,reshape(out.f,1,[])];
