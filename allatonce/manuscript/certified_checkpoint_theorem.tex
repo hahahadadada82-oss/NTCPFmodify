@@ -28,7 +28,10 @@ Halpern framework whose candidate generator may use GN, L-BFGS-B, or
 another stateful solver. It does not require a BCD reference sweep or
 exact minimization of the full nonconvex objective. The additional
 ingredient is a projected-gradient certificate for the reference
-point used by the existing half-reference-descent safeguard.
+point used by the existing half-reference-descent safeguard. Native
+termination is handled by an early certified checkpoint followed by
+projected-gradient recovery, rather than by abandoning the process
+before a checkpoint can be completed.
 
 Stack all CP factors into $x\in\R^d$ and let $\Om=\R_+^d$. The smooth
 objective, before adding the indicator of $\Om$, is
@@ -50,10 +53,12 @@ $x\odot\nabla\F(x)=0$.
 
 Let $Z_s$ denote an accepted checkpoint. The checkpoint index $s$ is
 distinct from the native solver's iteration index and from the outer
-Halpern index. A fixed finite window length $q\ge1$ controls when the
-accelerated candidate is checked; it does not control KKT monitoring.
+Halpern index. A fixed finite maximum window length $q\ge1$ controls
+when the accelerated candidate is checked; it does not control KKT
+monitoring. Native recovery can close a window before $q$ candidate
+updates have been completed.
 
-\section{A certified reference without replacing the native solver}
+\section{A certified reference and native-failure recovery}
 
 At $z=Z_s$, use the already available values
 $F_0=\F(z)$ and $g=\nabla\F(z)$. The native solver may supply a feasible
@@ -92,11 +97,13 @@ An unavailable or invalid native proposal is simply omitted from
 Step 3; the projected-gradient branch is still available. The chosen
 $B_s$ is a reference point, not an additional accepted outer iterate.
 In particular, selecting a projected-gradient reference does not
-replace the GN/L-BFGS-B candidate generator for the intervening
-Halpern updates.
+by itself replace the GN/L-BFGS-B candidate generator for the
+intervening Halpern updates. The recovery rule below replaces the
+candidate generator only if the native solver cannot continue.
 
-Let $Y_s\in\Om$ be any finite feasible candidate produced by the window.
-Use the original half-reference-descent rule
+In an ordinary window, let $Y_s\in\Om$ be the finite feasible
+candidate after $q$ native/Halpern updates. Use the original
+half-reference-descent rule
 \begin{equation}\label{eq:window}
  Z_{s+1}=
  \begin{cases}
@@ -106,10 +113,24 @@ Use the original half-reference-descent rule
   B_s,&\text{otherwise}.
  \end{cases}
 \end{equation}
-If no valid candidate is available after constructing the reference,
-the mathematical rule selects $B_s$. The proof needs no contraction,
-nonexpansiveness, monotonicity, or standalone convergence assumption
-for the candidate generator.
+Each native attempt must return a candidate or a failure indication
+in finite work.
+If the native solver terminates without satisfying the common KKT
+test, or cannot supply a valid candidate, immediately commit the
+existing $B_s$ as an early checkpoint. If no reference has yet been
+constructed, construct it by omitting Step 3 and using the
+projected-gradient branch alone. Thereafter permanently bypass the
+native solver: at each checkpoint construct a projected-gradient
+reference and commit it as the next checkpoint. This recovery mode
+has effective period one. Native stagnation or line-search failure
+therefore does not by itself terminate the protected process.
+
+Consequently, a window either applies \eqref{eq:window} or commits its
+certified reference after at most $q$ candidate updates. The proof
+needs no contraction, nonexpansiveness, monotonicity, or standalone
+convergence assumption for the candidate generator. Finite work
+budgets and arithmetic/certification failures remain explicit exits;
+they are not reclassified as native recovery or KKT success.
 
 \section{Uniform progress of the certified reference}
 
@@ -222,10 +243,11 @@ Either certificate branch gives
 \begin{theorem}[Stationarity of certified checkpoints]
 \label{thm:stationarity}
 Consider the exact-arithmetic process above with fixed $\xi>0$ and
-fixed finite $q$. Assume each completed window applies
-\eqref{eq:window} to a well-defined feasible candidate, or selects
-the certified reference if the candidate is unavailable.
-For an infinite sequence of completed checkpoints:
+fixed finite $q$, exact KKT stopping, and no finite work budgets.
+Assume native attempts return a candidate or a failure indication in finite work,
+and use the early-checkpoint/permanent-recovery rule above.
+Then the process either terminates at a KKT point or generates an
+infinite checkpoint sequence for which:
 \begin{enumerate}
  \item $\{Z_s\}$ is bounded and $\{\F(Z_s)\}$ converges;
  \item $\res(Z_s)\to0$;
@@ -237,8 +259,18 @@ state used by the candidate generator.
 \end{theorem}
 
 \begin{proof}
+Unless an actual point satisfies exact KKT stopping, a native
+window either supplies its $q$ candidates or triggers recovery.
+Lemma~\ref{lem:alpha} ensures finite construction of a reference,
+including when no native proposal is available. The next checkpoint
+is therefore defined in either case. Once recovery begins, the same
+lemma defines every subsequent projected-gradient checkpoint.
+Thus native termination cannot leave a non-KKT process without a
+next checkpoint.
+
 Let $D_s=\F(Z_s)-\F(B_s)$. Either branch of
-\eqref{eq:window}, together with Lemma~\ref{lem:residual}, gives
+\eqref{eq:window}, or an early/recovery reference commit, together
+with Lemma~\ref{lem:residual}, gives
 \begin{equation}\label{eq:checkpoint-progress}
  \F(Z_s)-\F(Z_{s+1})
  \ge\frac{D_s}{2}
@@ -263,7 +295,7 @@ provides the progress bound independently of that state.
 
 \begin{corollary}[Best-checkpoint residual]
 \label{cor:rate}
-For every $S\ge1$,
+For every $S\ge1$ for which checkpoint $Z_S$ has been completed,
 \[
  \min_{0\le s<S}\res(Z_s)
  \le
@@ -272,8 +304,9 @@ For every $S\ge1$,
 Thus $O(\varepsilon^{-2})$ completed checkpoint checks suffice to
 encounter a checkpoint with absolute projected residual at most
 $\varepsilon$, in the ideal process without premature interruption.
-If each window uses at most $q$ outer candidate updates, the
-corresponding candidate-update count is
+Each native window uses at most $q$ outer candidate updates, and
+each recovery checkpoint is one projected-gradient update, so the
+corresponding combined outer-update count is
 $O(q\varepsilon^{-2})$. These are not wall-clock bounds.
 \end{corollary}
 \begin{proof}
@@ -316,15 +349,20 @@ $\xi$ provides mathematical compactness without making the joint
 CP objective strongly convex.
 
 \paragraph{Native failures and finite budgets.}
-The theorem concerns the ideal checkpoint process. Native
-termination before a complete window, a numerical exception, a
-finite backtracking cap, or an iteration/time budget can interrupt
-a software run. Unless the returned point passes the KKT test,
-such an exit must not be labelled KKT convergence. If a certified
-reference has already been constructed and no valid candidate
-can be produced, selecting that reference preserves
-\eqref{eq:checkpoint-progress}; continuing an infinite theoretical
-process still requires subsequent windows to be defined.
+The theorem includes native termination and inability to supply a
+candidate: these trigger an early certified checkpoint and permanent
+projected-gradient recovery. Finitely returning native calls are
+required; a solver call that never returns is not an optimization
+step. Recovery uses the existing reference, or constructs a
+projected-gradient reference from the current checkpoint if the
+native solver failed before the first callback. Native failure must
+not be labelled KKT convergence, but it no longer ends the protected
+process. An iteration/time budget, a certificate roundoff failure,
+or an unexpected objective/gradient exception can still interrupt
+the software run. Such interruptions remain separately recorded
+exits unless the returned point passes the common KKT test. The
+exact-arithmetic theorem uses no positive stopping tolerance or
+finite resource budget.
 
 \paragraph{Finite-precision certification.}
 Implement \eqref{eq:native-certificate} and
@@ -361,6 +399,6 @@ L-BFGS-B as whole-variable candidate generators, and distinguish
 the native-only experimental safeguard from this certified
 reference policy in configurations, figures, and saved results.
 The theorem must be associated only with runs that enable the
-certified reference and checkpoint safeguard.
+certified reference, checkpoint safeguard, and native-recovery rule.
 
 \end{document}

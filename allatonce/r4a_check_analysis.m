@@ -5,6 +5,7 @@ r4a_setup();
 folder=tempname; mkdir(folder); mkdir(fullfile(folder,'runs'));
 guard=onCleanup(@()rmdir(folder,'s')); %#ok<NASGU>
 cfg=r4a_class1_config('pilot');
+cfg.halpern_safeguard=false; % These censoring fixtures describe unchecked traces.
 cfg.methods={'GN','GN-HFA-N-BF'}; cfg.max_time=1;
 save(fullfile(folder,'manifest.mat'),'cfg','-v7');
 for j=1:3

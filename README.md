@@ -2,7 +2,35 @@
 
 MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, with HER as a comparison method.
 
-## 当前修订实验：两个独立阶段
+## 当前统一入口：只编辑 run_experiments.m
+
+在仓库根目录打开 [run_experiments.m](run_experiments.m)，修改顶部配置后直接运行。
+它自动调用 [requirements.m](requirements.m) 恢复所选方法的环境，Windows 编译器默认路径
+为 `D:\mingw81`；已验证可用的 MEX 会复用。依赖路径也在同一配置区填写。
+
+```matlab
+run('run_experiments.m');
+```
+
+统一入口支持原 AHALS/HER、全变量 GN/L-BFGS-B，以及三个基础算法各自的
+HA/HFA/HFB × N/E/R × BF/AF。默认 58 个配置；加入 HC 时各基础算法只增加一个
+代表，共 61 个。原 23 配置及仅 GN/L-BFGS-B 的 38 配置也可在同一文件中选择。
+AHALS 的 ridge 列更新及其 0.1 内层范数停止规则保持不变。
+
+默认启用 `halpern_safeguard=true`、`check_interval=5`。AHALS 保留原精确列扫描参考；
+GN/L-BFGS-B 使用带下降证书的参考点，并在原生算法非 KKT 退出后继续认证投影梯度检查点。
+所有方法每个实际迭代点均检查同一正则化 KKT 指标，终点拟合质量报告未正则化目标值。
+关闭 safeguard 可做无检查消融，但不对应检查点收敛定理。
+
+`new/resume/analyze/plan/median` 分别用于新实验、续跑、重新分析、查看配置和手选 median 绘图。
+总 tau 图、分基础算法的 tau 图和终点分布保留各自的比较含义；median 由作者明确选择方法后
+单独调用，不会自动挑选“最好三种”。详见 [统一入口中文说明](UNIFIED_EXPERIMENTS_zh.md)
+及 [实现与验证说明](allatonce/README.md)。
+
+源码更新后使用新结果目录，保留旧结果。相同源码和配置的中断批次才使用 `resume`。
+当前发布经过静态检查；MATLAB/native 检查由作者环境中的 `run_checks=true` 执行。
+
+## 原 23 配置修订实验：保留的两个阶段入口
 
 本轮全部实验代码已放在同一个仓库中。使用 `reviewer4-revision-20261130`
 分支，并阅读 [完整中文运行说明](revision/round2/README_zh.md)。

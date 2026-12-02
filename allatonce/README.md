@@ -1,315 +1,177 @@
-# Whole-variable Halpern acceleration: Class 1 extension (200 cubed, pairwise cosine 0.95)
+# Unified AHALS, GN and L-BFGS-B experiments
 
-New experiments use **prescribed cosine for every distinct factor-column pair**.
-The root `run_experiment.m` exposes `settings.collinearity_mode='pairwise'`.
-See [the generation formula and migration instructions](../revision/COLLINEARITY_zh.md).
-Archived configurations with no mode field retain their original **mean**-cosine meaning.
+Use the root **`run_experiments.m`** (plural). Edit its configuration section, then run it. The singular `run_experiment.m` is a compatibility alias and has no separate settings.
 
-This isolated experiment treats **one accepted update of all CP factors jointly** as the base map `T`. It compares the continuous GN engine and the continuous L-BFGS-B engine with the corresponding full-variable Halpern variants. It does not replace the original AHALS block update.
+The launcher combines the existing AHALS/HER block algorithms with the continuous whole-variable GN/L-BFGS-B algorithms. It provides shared tensor instances and initializations, common stopping targets and budgets, time-based performance profiles, and endpoint-quality tables. Method selection for the separate median plots remains manual. See [the Chinese execution guide](../UNIFIED_EXPERIMENTS_zh.md).
 
-There are **38 configurations**: for each engine, one unaccelerated control plus 18 distinct Halpern variants. HA, HFA and HFB each have N/E/R and BF/AF. **HC is excluded from this experiment.** The N letter is explicit in all display names.
-
-The implementation uses a fixed initial anchor and the existing coefficient function on the stacked full variable. The default acceptance policy is `check=0`: every finite Halpern candidate is adopted. Optional periodic window checks are described below. **KKT termination is checked at every actual accepted full-variable point in both modes.** Checked runs now default to a certified reference policy, with a separate checkpoint-stationarity theorem. Unchecked runs and the optional legacy native-only reference policy do not acquire that guarantee.
-
-## Enable sliding-window acceptance in the unified launcher
-
-After restoring the environment with `requirements`, edit the configuration
-section of the root `run_experiment.m`:
-
-```matlab
-settings.action = 'new';
-settings.new_output_dir = '';     % create a new result directory
-settings.halpern_safeguard = true;
-settings.check_interval = 5;       % q: check at iterations 5, 10, 15, ...
-settings.window_reference = 'certified_pg';
-```
-
-Then run `run_experiment`. These options apply to the selected Halpern
-variants; the unaccelerated GN/L-BFGS-B controls remain unchanged. Setting
-`check_interval=1` checks each outer candidate. Setting
-`halpern_safeguard=false` restores unchecked acceptance; do not use `q=0`.
-The launcher adds `window_q5_certified_pg` (or `unchecked`) to the output directory name.
-Use a new output directory when changing this policy or updating source.
-`action='resume'` keeps the saved policy, rather than replacing it with the
-new editable settings.
-
-For direct configuration calls, use the same fields on `cfg`:
-
-```matlab
-cfg = r4a_class1_config('pilot');
-cfg.halpern_safeguard = true;
-cfg.check_interval = 5;
-cfg.window_reference = 'certified_pg';
-cfg.output_dir = '';              % let the runner create a new directory
-outdir = r4a_run_class1(cfg);
-```
-
-Before the first checked experiment, the small native validation is:
-
-```matlab
-window_checks = r4a_check_window(true); % both GN and L-BFGS-B
-assert(window_checks.passed);
-```
-
-`r4a_check_window()` runs the decision/options and reference-certificate
-checks with no external solver. `r4a_check_certificate()` runs just the
-certificate checks. Passing `{'GN'}` or `{'L-BFGS-B'}` to
-`r4a_check_window` selects one native engine. This
-MATLAB-only update does not change the native C/GN hooks, so an existing
-valid MEX build can be reused.
-Alternatively, set `settings.run_checks=true` in the unified launcher; when
-the safeguard is enabled, it also runs the native window checks for the
-selected engines before starting the experiment.
-
-### Precise window rule
-
-This uses the paper implementation's **periodic checkpoint** rule, not a
-maximum-over-the-last-q objective test. Let `Z` be the previous accepted
-checkpoint, `B` the saved reference constructed at the start of its window,
-and `C` the Halpern candidate at the end of the q-step window. Keep `C`
-exactly when the regularized objective satisfies
-
-```text
-F_xi(C) <= F_xi(Z) + 0.5 * (F_xi(B) - F_xi(Z)).
-```
-
-Otherwise use `B`. The selected point becomes the next checkpoint. The
-implementation compares the stored objective differences, so rounding a
-small required decrease away from a large objective value does not silently
-accept zero observed decrease.
-
-With `window_reference='certified_pg'`, `r4a_certify_reference` constructs
-`B` as follows. Reuse the checkpoint gradient from its actual-point KKT
-evaluation, and restart `alpha=1` at **each** window:
-
-```text
-P = max(0, Z - alpha * gradient_F_xi(Z));
-required_decrease = ||P - Z||^2 / (2 * alpha);
-```
-
-First test the already evaluated, feasible native proposal `B_native`.
-If `F_xi(Z)-F_xi(B_native) >= required_decrease`, use it as `B` without
-evaluating `F_xi(P)`. Otherwise evaluate the PG proposal `P`; if it meets
-the same decrease bound, use `P` as `B`. If both fail, halve `alpha` and
-repeat. Every shrink therefore includes a failed PG trial. Merely shrinking
-the threshold until a native step passes would not provide the uniform
-step-size bound used in the proof.
-
-Choosing a PG **reference** does not immediately replace the next iterate.
-The native solver still generates Halpern candidates throughout the window;
-the saved reference is adopted only if the window-end candidate fails the
-half-reference-decrease test. There is no additional q-step reference solve.
-L-BFGS-B caches its reference objective and gradient; GN restores the
-reference residual before computing its gradient on rollback, avoiding a
-second full residual stored for the whole window.
-
-The optional `window_reference='native'` retains the previous rule: use the
-first feasible native step and require only objective nonincrease. It is
-available for comparisons, but the new stationarity certificate does not
-apply to that policy. Historical manifests with no reference-policy field
-are identified as native-only when analyzed; they are never relabeled as
-certified results.
-
-KKT is evaluated **after selecting the actual point, every outer iteration**.
-Stopping by KKT, time or the iteration limit inside a partial window does
-not add a forced check or return an old checkpoint. The common KKT test
-still requires gradients every iteration; this policy does not claim to
-evaluate objectives or gradients only once per q steps. Quality plots
-continue to use the unregularized data-fit objective.
-
-The fixed initial Halpern anchor is unchanged. On rejection, the Halpern
-previous-base history is reset to `B`; native L-BFGS-B memory and the GN
-trust-region state are **not rewound**. The certificate concerns checkpoint
-progress directly and does not assume that the native state after a
-Halpern replacement satisfies the original native convergence theory.
-
-### Checkpoint theorem and its scope
-
-The standalone [theorem and full proof](manuscript/certified_checkpoint_theorem.tex)
-use the actual regularized CP least-squares objective with fixed `xi>0`.
-For a well-defined infinite sequence of completed windows, in exact
-arithmetic, their checkpoint objective values decrease, the checkpoints
-stay bounded, their projected KKT residuals tend to zero, and every
-checkpoint accumulation point is first-order stationary. No exact
-minimization of the whole nonconvex problem is required. This is a new
-reference-progress argument, not an automatic reuse of the old column-BCD
-proof. For `q>1` it does not establish stationarity of all intermediate
-accumulation points, convergence to one unique point, or local/global
-optimality.
-
-Native early termination can interrupt a window before another checkpoint
-is completed. Time/iteration limits, native stagnation, nonfinite trials
-and certificate roundoff are not KKT success. The adapters report such
-statuses; they do not claim the theorem makes a finite truncated run reach
-the KKT tolerance. A failed finite-precision certificate is reported as
-`reference_roundoff_limit` or `reference_certificate_failure`, never silently
-replaced by a zero-progress certificate. The legacy native-only policy also
-reports `reference_increase` and `reference_nonfinite` when applicable.
-
-### Extra work and saved diagnostics
-
-At a window start, a native reference that passes the first test needs only
-vector arithmetic, reusing its objective and the checkpoint gradient. If it
-fails, PG trial objectives cost extra work. In the current L-BFGS-B adapter,
-its combined objective callback also computes a gradient at each such
-trial; the GN adapter evaluates the trial residual/objective and obtains
-the gradient if that point is actually adopted. All this work counts
-toward the run time, objective/gradient counters and common time budget.
-The update therefore does not promise a runtime improvement just from
-increasing `q`.
-
-`quality_by_run.csv` records `halpern_safeguard`, `acceptance_mode`,
-`check_interval`, `window_reference`, `window_checks`, `window_rejections`
-and `window_reference_reuses`. It also records `reference_certifications`,
-`reference_native_certified`, `reference_pg_fallbacks`,
-`reference_pg_evaluations` and `reference_backtracks`.
-`reference_pg_fallbacks` counts PG points chosen as references, not the
-number subsequently adopted as actual iterates. `reference_pg_evaluations`
-includes every started PG objective callback, even if the budget later
-interrupts certification; certificate/backtrack totals describe completed
-certifications. The saved `result.details.window_history` lists the
-checkpoint/reference/candidate/actual objective values and threshold,
-reference source, alpha, required/observed decrease, backtracks, PG trial
-count, KKT residual and certification flag for each completed check. It
-stores scalars, not factor or tensor histories.
-
-For the original AHALS/blockwise tau experiment, its existing parameters are
-`mainopts.halpern_safeguard=true` and `mainopts.check_interval=5` in
-`revision/round2/rr2_stage1_tau.m`; its reference remains one original BCD
-sweep. This whole-variable update does not change that inner solver.
-
-## 1. Set paths and prepare the separate continuous engines
-
-Use your existing L-BFGS-B-C and Tensorlab installations. The new hooks are built separately; the original external binaries and original Tensorlab source files are not overwritten.
+## Start or restore a MATLAB session
 
 ```matlab
 repo = 'E:\tensor_ALS\tensor_ALS_code\code_for_review\NTCPFmodify-reviewer4-revision-20261130';
 cd(repo);
-addpath(fullfile(repo,'revision'));
-addpath(fullfile(repo,'allatonce'));
-r4a_setup();
-
-% Set these to the same installed toolboxes you already used.
-% lbfgsb_root = '...\L-BFGS-B-C-master';
-% tensorlab_root = '...\tensorlab';
-addpath(fullfile(lbfgsb_root,'Matlab'));
-addpath(genpath(tensorlab_root));
-r4a_prepare(lbfgsb_root,tensorlab_root);
-
-checks = r4a_check();
-assert(checks.passed);
+run('run_experiments.m');
 ```
 
-`r4a_prepare()` without arguments can infer toolbox roots when the original `lbfgsb_wrapper` and `nlsb_gndl` are already on the MATLAB path. The L-BFGS-B build uses the compiler that successfully built your existing MEX. Unknown external source layouts fail explicitly instead of silently applying an uncertain patch.
+The defaults `settings.auto_setup=true` and `settings.mingw_root='D:\mingw81'` let the launcher call `requirements.m` for the selected engines. On Windows the compiler folder must contain `bin\gcc.exe`. Valid standard and continuous L-BFGS-B MEX files are reused; missing or outdated interfaces are prepared when necessary. Toolboxes are discovered from the configured paths or local installations; this setup does not download them.
 
-Run the MATLAB checks before allocating the experimental budget. Static parsing in the development environment is not a substitute for these tests with your MATLAB/toolbox versions.
-
-## 2. Run a pilot on the larger, more collinear Class 1 extension
-
-```matlab
-cfg = r4a_class1_config('pilot');
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_pilot_v1');
-outdir = r4a_run_class1(cfg);
-```
-
-The default pilot is **1 instance × 3 shared initializations × 38 methods = 114 runs**, on a `200×200×200` noiseless tensor of rank 5 with **every distinct column-pair cosine equal to 0.95**, to floating-point accuracy, separately in all three true factors. This differs from the previous mean-cosine generator and the original paper Class 1 (`50×50×50`, mean cosine 0.8). Each method receives the same tensor and same initialization; execution order is reproducibly randomized. Generation metadata records the definition, realized mean/minimum/maximum, maximum individual-pair target error and column-normalized factor condition numbers.
-
-The nonnegative construction is `U=Q*H`, with `Q>=0`, `Q'*Q=I`, and
-`H=sqrt(1-c)*I + c/(sqrt(1+(rank-1)*c)+sqrt(1-c))*ones(rank)`.
-It matches the prescribed Gram/cosine condition in Acar, Dunlavy and Kolda
-(2011), Section 6.1, Equation (20); it is a structured nonnegative realization,
-not a claim to reproduce that paper's entire random-factor distribution.
-
-To check data generation alone, without any native solver or MEX build:
-
-```matlab
-generation_checks = r4_check_generation();
-assert(generation_checks.passed);
-```
-
-The maximum is 1,000 accepted outer iterations and 60 seconds per run. The common stopping condition is the regularized projected KKT residual at most `1e-6`. The nominal sum of the pilot time caps is **1.9 hours**; successful runs may stop much earlier. This is a pilot, not evidence of stable improvement across the whole benchmark population.
-
-To screen a few explicitly selected variants first:
-
-```matlab
-cfg.methods = {'GN','GN-HFA-N-BF','GN-HFB-N-BF', ...
-               'L-BFGS-B','L-BFGS-B-HFA-N-BF','L-BFGS-B-HFB-N-BF'};
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_sixmethod_pilot_v1');
-outdir = r4a_run_class1(cfg);
-```
-
-Each included engine must have its unaccelerated control. No variant is selected automatically.
-
-## 3. Optional reuse of matching custom inputs
-
-Leave `source_class_dir` empty when switching from the previous mean-cosine model to pairwise cosine. Equal numeric targets do not make these the same data model. Input reuse requires **the same dimensions, rank, collinearity mode and value, noise and objective configuration**. If a completed matching pairwise batch exists, set the following field **before starting a new output directory**:
-
-```matlab
-% Replace this placeholder with a MATCHING saved custom experiment.
-cfg.source_class_dir = 'E:\path\to\matching_200_pairwise_c095_class_01';
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_imported_pilot_v1');
-outdir = r4a_run_class1(cfg);
-```
-
-The runner reads the actual saved `Y`, `Utrue` and `U0`, checks the source manifest against the requested case/objective, and records source hashes. It reruns both controls and accelerated variants under the new timing/engine interface. It does not mix old timing results into the new comparison and never writes to the original source directory. Without this field, it regenerates the same deterministic input protocol using the existing generator.
-
-## 4. Full custom Class 1 comparison
-
-```matlab
-cfg = r4a_class1_config('paper'); % 10 instances x 10 starts x 38 methods
-cfg.source_class_dir = '';      % new 200^3 inputs, every pairwise cosine=0.95
-cfg.output_dir = fullfile(repo,'allatonce','results','class1_200_pairwise_c095_10x10_v1');
-cfg.max_time = 60;             % same cap for every included method
-cfg.max_iters = 1000;
-cfg.stop_tolerance = 1e-6;
-cfg.kkt_target = cfg.stop_tolerance;
-outdir = r4a_run_class1(cfg);
-```
-
-This is **3,800 runs**, with a nominal sum of **63.33 hours** of 60-second time caps. Choose the pilot first if the purpose is to discover whether the new mechanism is promising. A 600-second shared cap would make the nominal full sum 633.33 hours. `cfg.max_time` remains configurable and applies to every method equally.
-
-The regularized solving objective remains
-
-`F_xi = 0.5 * ||Y - CP(U)||_F^2 + 0.5 * xi * sum_n ||U{n}||_F^2`,
-
-with `xi=1e-30` and no tensor normalization. Quality comparisons use the unregularized half-squared residual, while KKT uses `F_xi`. AHALS inner iteration parameters do not enter these all-at-once algorithms.
-
-## 5. Read the results
-
-The runner analyzes saved compact results automatically. Reanalyze without rerunning solvers:
-
-```matlab
-report = r4a_analyze(outdir);
-disp(report.paired);
-```
-
-| File | Meaning |
+| Selected engines | External dependencies |
 | --- | --- |
-| `GN_kkt_profile.pdf`, `L_BFGS_B_kkt_profile.pdf` | Time to the same regularized KKT target, separately within each engine family. |
-| `GN_objective_gap_profile.pdf`, `L_BFGS_B_objective_gap_profile.pdf` | Time to a shared best-observed unregularized objective-gap target. |
-| `GN_endpoint_distributions.pdf`, `L_BFGS_B_endpoint_distributions.pdf` | Individual final in-budget fit/KKT values, with median and interquartile range. |
-| `paired_acceleration_summary.csv` | Base versus each Halpern variant: joint success, success only on one side, and paired time speedup. |
-| `quality_by_run.csv` | Individual statuses, budget overruns, absolute fit, KKT, work counters and factor error. |
-| `quality_summary.csv` | Success fractions and quality quartiles. |
-| `time_to_kkt_target.csv` | Every paired start's timing; `Inf` means no accepted in-budget KKT hit. |
-| `objective_gap_reference.csv` | The actual best-observed reference and target per paired start. |
+| AHALS/HER only | No Tensorlab, L-BFGS-B MEX or MinGW requirement. |
+| GN | Tensorlab functions, including `nlsb_gndl`, `cpdgen`, `mtkrprod` and `mpcg`. |
+| L-BFGS-B | L-BFGS-B-C sources and the continuous MEX interface; MinGW on Windows. |
 
-`speedup_median > 1` means a faster accelerated method **among starts where both methods reached KKT**. Inspect `accelerated_only_success` and `base_only_success` as well; a favorable conditional median does not compensate for many accelerated failures. Endpoint fit must also be considered: reaching a stationary point faster does not guarantee a lower objective or a global optimum.
+Tensor Toolbox and Tensorlab are different packages. Tensor Toolbox does not supply the Tensorlab GN solver.
 
-The objective-gap reference is the best fit observed across all configured methods for that paired start, not a certified optimum. The tau plots show ratios through 100; actual success fractions are separately recorded, including successful ratios beyond that range. Last-in-budget quality and offline terminal quality have distinct CSV columns, so a step that finishes after the time cap cannot be counted as an earlier success.
+You can still run `requirements` separately after restarting MATLAB. Unless `requirements_selected_bases` is explicitly supplied, that standalone script prepares all four engine families. The unified launcher supplies the selected families automatically.
 
-This stage does not run a median trajectory experiment and does not pick the best three variants. Select configurations after inspecting these results; a separate median study can then target your choices.
+For a configuration-only preview, set `settings.action='plan'`. It prints methods, paired-run counts, budgets and output paths without generating tensors, running solvers or compiling interfaces. The default `settings.run_checks=true` requests the selected block/native checks and, for guarded external variants, window and native-recovery checks before a new experiment. These checks must execute in the actual MATLAB/toolbox environment; static parsing alone does not establish runtime correctness.
 
-## Resume and storage
+## Choose the experiment
 
-Rerun with the same `cfg` and `output_dir` to skip completed files and continue missing runs. Change the output directory when changing configuration or computational source. The editable demo script is excluded from the new source fingerprint because its actual configuration is saved separately.
+Current launcher defaults:
 
-This generator update changes shared computational sources, so old unfinished
-batches require their matching old source version to resume. Analyze archived
-results with `action='analyze'`; their missing mode field is displayed as mean.
-New pairwise experiments need new instances and a new output directory. The
-original `r4_config`/`rr2_config` legacy defaults still select mean; to opt a
-legacy experiment into pairwise generation, explicitly set each case's
-`collinearity_mode='pairwise'` before calling `run_reviewer4` in a new directory.
+| Setting | Default |
+| --- | --- |
+| Dimensions / rank | `[200,200,200]` / `5` |
+| Dense-factor collinearity | `pairwise`, every distinct column-pair cosine `0.95` |
+| Observation noise | `[0,0]` |
+| Ridge coefficient / data normalization | `xi=1e-30` / `false` |
+| Instances / shared initializations per instance | `1` / `3` |
+| Maximum outer transitions / seconds per run | `1000` / `60` |
+| Common regularized KKT tolerance | `1e-6` |
+| Safeguard / window length | `true` / `5` |
+| AHALS inner norm-change ratio / scan cap | `0.1` / `500` |
 
-Only compact scalar histories, initial/final factors, metrics and engine diagnostics are saved per run. Each tensor is stored once in `instances`; each common initial point is also stored in `initials`. No full factor trajectory is saved by this screening runner. The original 23-method experiment fingerprint does not include this top-level `allatonce` directory, so adding the extension alone does not invalidate its existing manifests.
+Set `datasets=10` and `starts=10` for ten independent instances with ten paired initializations each. Every selected method receives the same tensor and initial factor tuple for a paired trial. Execution order is reproducibly randomized.
+
+A collinearity vector such as `[0.2,0.95]` starts separate experiments with separate outputs. The `mean` mode remains available for the older generator; it is a different definition from `pairwise`. Sparse cases and rank-one cases do not impose column collinearity. See [the generator definition](../revision/COLLINEARITY_zh.md). Observation-noise parameters are independent of `xi`; `[3,3]` denotes two generator stages, not a total three-percent noise amplitude.
+
+### Method counts and recipes
+
+For each selected acceleration base, HA/HFA/HFB × N/E/R × BF/AF gives **18** variants, plus its unaccelerated control. Explicitly adding HC adds one representative per base, `ENGINE-HC-N-BF`; equivalent HC labels are deduplicated. N remains explicit in method names.
+
+Set `settings.method_mode='grid'`, keep `modifications={'N','E','R'}` and `projections={'BF','AF'}`, and choose:
+
+| Total | `base_methods` | `standalone_methods` | `steps` |
+| --- | --- | --- | --- |
+| **23**: paper-style comparison | `{'AHALS'}` | `{'HER','GN','L-BFGS-B'}` | `{'HC','HA','HFA','HFB'}` |
+| **38**: external engines and their variants | `{'GN','L-BFGS-B'}` | `{}` | `{'HA','HFA','HFB'}` |
+| **58**: current default | `{'AHALS','GN','L-BFGS-B'}` | `{'HER'}` | `{'HA','HFA','HFB'}` |
+| **61**: default plus HC per base | `{'AHALS','GN','L-BFGS-B'}` | `{'HER'}` | `{'HC','HA','HFA','HFB'}` |
+
+HER remains an independent comparator. To request a smaller explicit set:
+
+```matlab
+settings.method_mode = 'custom';
+settings.custom_methods = { ...
+    'AHALS', 'AHALS-HFB-N-BF', 'HER', ...
+    'GN', 'GN-HFB-N-BF', ...
+    'L-BFGS-B', 'L-BFGS-B-HFB-R-AF'};
+```
+
+Missing unaccelerated controls are added automatically. The launcher prints the actual deduplicated list. Bare legacy names such as `HFA-N-BF` identify AHALS variants; use engine-prefixed names in new unified configurations.
+
+## Safeguards and the actual algorithms
+
+```matlab
+settings.halpern_safeguard = true;       % default
+settings.check_interval = 5;
+settings.window_reference = 'certified_pg';
+```
+
+The safeguard applies to Halpern variants. AHALS, GN and L-BFGS-B controls retain their base algorithms; HER retains its native restart mechanism and is itself an accelerated comparator.
+
+| Family | Base update | Safeguard reference |
+| --- | --- | --- |
+| AHALS-H | Existing cyclic factor-block AHALS updates with blockwise Halpern steps | `exact_column_scan`: one exact nonnegative ridge column update per column, across all factors, starting at the preceding checkpoint. |
+| GN-H / L-BFGS-B-H | One accepted native update of all factors jointly, followed by the whole-variable Halpern step | `certified_pg`: use a native reference if it meets a projected-gradient progress bound; otherwise construct a backtracked PG reference. |
+
+For new guarded external runs, `certified_pg` is mandatory. `window_reference='native'` is retained only for historical analysis or an unused field in unchecked configurations; it cannot enable a new uncertified sliding-window run.
+
+At a normal window end, keep candidate \(C\) if
+
+\[
+F_\xi(Z)-F_\xi(C)\ \ge\ \tfrac12\bigl[F_\xi(Z)-F_\xi(B)\bigr],
+\]
+
+where \(Z\) is the preceding checkpoint and \(B\) its reference; otherwise return \(B\). This is a periodic checkpoint safeguard, not a moving maximum of the last \(q\) objective values.
+
+For the external engines, the certificate restarts \(\alpha=1\) each window and tests progress against \(\|[Z-\alpha\nabla F_\xi(Z)]_+-Z\|^2/(2\alpha)\). It first tries the already evaluated native reference. If necessary it evaluates a PG trial and backtracks by halving \(\alpha\). Selecting PG as a reference does not itself replace ordinary native candidate generation.
+
+### Native-exit recovery
+
+A recognized native non-KKT exit in a guarded external variant no longer leaves its window unfinished:
+
+1. Complete a checkpoint using the valid saved reference, or certify a PG reference from the preceding checkpoint if none exists. This checkpoint occurs after at most \(q\) actual transitions from its source checkpoint.
+2. Permanently continue with certified PG checkpoints of length one.
+3. Stop only according to the common KKT rule, the remaining shared budgets, or an explicitly reported evaluation/certificate failure.
+
+Normal native operation retains its state; recovery does not restart GN or L-BFGS-B. Recovery work is included in timing. `native_recovery` and `pg_recovery` events are distinguished from `native_step`; their transitions are not counted as native GN/L-BFGS-B steps. The original cause remains in `details.native_exit_reason`.
+
+Time, iteration and L-BFGS-B internal-call limits do not trigger recovery. Failed finite-precision certificates, recovery evaluation failures and unexpected exceptions are not KKT success. User budgets do not force an additional checkpoint. Setting `halpern_safeguard=false` explicitly requests an unchecked ablation; it does not inherit the checkpoint theorem. Use a positive integer \(q\), not zero.
+
+The [checkpoint theorem](manuscript/certified_checkpoint_theorem.tex) describes the certified external algorithm including its recovery branch. In the ideal untruncated process, with fixed positive \(\xi\), exact arithmetic and each native call finishing, checkpoint residuals vanish. Actual MATLAB experiments retain finite budgets. For \(q>1\), this is a checkpoint result; it does not claim convergence of every intermediate point, a unique limit, or local/global minimality. AHALS retains the separate exact-column reference argument.
+
+### AHALS remains the ridge subproblem solver
+
+The current `BCD_blkUpdt` kernel is unchanged by this unified/recovery update. It already implements the manuscript's \(\xi/2\) ridge term: the coordinate curvature is \(\smash{H_{rr}+\xi}\), and its increment numerator includes \(-\xi A_{:r}\). Its projection gives the exact nonnegative minimizer of that column. The finite factor solve uses the norm-change ratio \(0.1\), equivalently squared-change ratio \(0.01\), with the configured cap.
+
+The checkpoint reference requests exactly one scan per factor. It does not claim that a finite AHALS solve exactly minimizes an entire factor NNLS problem. `r4a_check_block` includes the existing independent nonzero-ridge checks in `r4_check_regularized_ahals`.
+
+## Stopping and quality metrics
+
+Every method tests the regularized projected KKT residual at **every actual final outer point**, after acceptance or fallback:
+
+\[
+F_\xi(x)=\tfrac12\|\mathcal Y-\operatorname{CP}(x)\|_F^2+
+\tfrac{\xi}{2}\|x\|^2,\qquad
+\eta(x)=\frac{\|\min(x,\nabla F_\xi(x))\|}{\max(1,\|x\|)}.
+\]
+
+Increasing \(q\) does not reduce KKT monitoring to once per window. Cached products are reused where valid, but certificate trials and recovery can add objective/gradient work; a larger \(q\) is not a promised runtime improvement.
+
+Endpoint quality uses the **unregularized** data fit. A lower data fit among KKT-qualified returns indicates a better observed fit; it does not certify a global minimum. The objective-gap target is based on the best observed fit across configured methods in a paired trial, not a known optimum. `gap_fraction` and `recovery_threshold` are analysis settings, not additional stopping criteria.
+
+## Results, manual median selection and continuation
+
+| Output | Meaning |
+| --- | --- |
+| `all_methods_kkt_profile.*` | Time-to-KKT performance profile across the full selected method set. |
+| `all_methods_objective_gap_profile.*` | Time to the shared best-observed data-fit target across that set. |
+| `AHALS_*`, `GN_*`, `L_BFGS_B_*` profile files | Comparisons within each acceleration family; HER is included with AHALS when selected. |
+| `baseline_*profile.*` | Comparison among the selected AHALS, HER, GN and L-BFGS-B baselines. |
+| `*_endpoint_distributions.pdf` | Individual in-budget endpoint fit/KKT values with median and interquartile range. |
+| `quality_by_run.csv`, `quality_summary.csv` | Per-run values/statuses/work and aggregate success/quality statistics. |
+| `paired_acceleration_summary.csv` | Each variant versus its base, including paired successes, failures and conditional speedups. |
+| `objective_gap_reference.csv` | The best-observed fit and actual gap target for each paired trial. |
+
+The profile horizontal axis is a **time ratio \(\tau\)**, not iteration count. A paired speedup above one favors acceleration among trials where both methods reach KKT; inspect success fractions and endpoint quality alongside it. Report recovery counts with acceleration claims, because a run that enters PG recovery includes that phase's contribution.
+
+Recovery fields include `native_iterations`, `native_recovery_entries`, `recovery_checkpoints`, and `native_exit_reason`. Certificate fields distinguish PG references, PG trial evaluations, backtracking and completed certifications. Actual-point and checkpoint event types are retained in compact run records.
+
+After inspecting the profiles, explicitly select methods for the separate median action:
+
+```matlab
+settings.action = 'median';
+settings.existing_dir = 'E:\path\to\completed_batch';
+settings.median_methods = {'AHALS','AHALS-HFB-N-BF','GN','GN-HFB-N-BF'};
+settings.median_dataset = 1;
+settings.median_axis = 'both';       % 'time', 'iteration', or 'both'
+settings.median_output_dir = '';   % automatic selection-specific directory
+```
+
+It reads saved scalar actual-point traces without running solvers. For each selected method and dataset, the representative is a run at the median rank of **terminal in-budget unregularized fit**. With an even number of starts, choose the smaller start ID among the two central runs. Invalid endpoints rank as `Inf` and remain counted; if either central rank is invalid, the method has an explicitly reported missing curve. This selects a real run, not a pointwise median assembled from different trajectories.
+
+Each PDF has three panels: unregularized half-squared data fit, relative reconstruction residual, and online regularized KKT. Curves end at their last recorded in-budget point; they are not extended after stopping. Outputs include `median_time.pdf` and/or `median_iteration.pdf`, `median_curves.mat`, `selected_runs.csv`, `all_starts_endpoints.csv`, and `endpoint_summary.csv`. Detailed factor-recovery trajectories require an additional selected-method diagnostic experiment; scalar screening records cannot reconstruct missing factor histories.
+
+| `settings.action` | Behavior |
+| --- | --- |
+| `'new'` | Use edited settings, prepare selected dependencies, run paired solvers and analyze. |
+| `'plan'` | Print the proposed configuration only. |
+| `'resume'` | Use `existing_dir` and its saved configuration to continue missing runs. |
+| `'analyze'` | Reanalyze saved results; no solver or MEX build. |
+| `'median'` | Plot explicitly selected saved traces separately; no solver or MEX build. |
+
+Source/configuration signatures prevent mixing implementations in one output directory. Changed solver code or settings require a new directory; do not edit a saved signature to bypass this check. Reanalysis keeps historical meanings. `source_class_dir` imports compatible saved tensor/initial-factor inputs into a new run, not old timings; it requires matching dimensions, rank, collinearity definition/value, noise and objective settings. Independent `Y.mat`/`initialset.mat` folders are not this interface.
+
+Each tensor is stored once, and screening saves scalar histories plus initial/final factors and diagnostics. It does not save full factor trajectories. The original `rr2_stage1_tau`/`rr2_stage2_median` protocol remains a separate legacy workflow with its own manifests.

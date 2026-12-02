@@ -12,10 +12,12 @@ end
 bases=unique(bases,'stable');
 report=struct('all_available',true,'missing',{{}}, ...
     'base_methods',{bases},'matlab_version',version,'platform',computer, ...
-    'GN',struct,'LBFGSB',struct);
+    'AHALS',struct,'HER',struct,'GN',struct,'LBFGSB',struct);
 for k=1:numel(bases)
     try
         switch bases{k}
+            case {'AHALS','HER'}
+                report.(bases{k})=r4_dependencies(bases(k),true);
             case 'GN'
                 r4_dependencies({'GN'},true);
                 report.GN=r4a_build_gn();
@@ -60,6 +62,8 @@ for k=1:numel(bases)
                 info.binary=binary; info.binary_sha256=rr2_file_sha256(binary);
                 info.original_mex=which('lbfgsb_wrapper');
                 report.LBFGSB=info;
+            otherwise
+                error('R4A:Base','Unsupported method family %s.',bases{k});
         end
     catch exception
         report.all_available=false;

@@ -8,7 +8,9 @@ function result = r4a_run_lbfgsb(problem,U0,opts,spec)
 % progress, retaining the first native base whenever it passes that test.
 % Otherwise a backtracked projected-gradient point becomes the reference.
 % The half-reference-descent test is applied at the window end. Native
-% curvature state is retained when an actual point is replaced.
+% curvature state is retained when an actual point is replaced. A recognized
+% non-KKT native exit closes the current certified window, then continues
+% with PG-only checkpoints; user budgets and certificate failures still stop.
 opts=r4a_options(opts);
 if ~strcmp(spec.base_method,'L-BFGS-B')
     error('R4A:MethodSpec','This adapter requires base_method=''L-BFGS-B''.');
@@ -26,6 +28,15 @@ if guarded && strcmp(opts.window_reference,'certified_pg')
 end
 window_reference='none';
 if guarded, window_reference=opts.window_reference; end
+test_native_exit_after=Inf;
+if isfield(opts,'test_native_exit_after')
+    value=opts.test_native_exit_after;
+    assert(isnumeric(value) && isreal(value) && isscalar(value) && ...
+        isfinite(value) && value>=0 && value==floor(value) && ...
+        opts.store_trace_factors && opts.max_iters<=20, ...
+        'R4A:TestOptions','test_native_exit_after is only for small traced validation runs.');
+    test_native_exit_after=double(value);
+end
 x0=r4_validate_start(U0,problem);
 run_timer=tic;
 work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
@@ -36,9 +47,12 @@ work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'window_checks',0,'window_rejections',0,'window_reference_reuses',0, ...
     'reference_certifications',0,'reference_pg_evaluations',0, ...
     'reference_backtracks',0,'reference_pg_fallbacks',0, ...
-    'reference_native_certified',0);
+    'reference_native_certified',0,'native_iterations',0, ...
+    'native_recovery_entries',0,'recovery_checkpoints',0, ...
+    'native_objective_callbacks',0,'native_accept_callbacks',0);
 trace=struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[], ...
-    'is_accepted',false(0,1),'is_checkpoint',false(0,1));
+    'is_accepted',false(0,1),'is_checkpoint',false(0,1), ...
+    'event_type',{cell(0,1)});
 if opts.store_trace_factors,trace.x=zeros(numel(x0),0);end
 history=struct('iteration',[],'lambda',[],'gamma',[],'base_F',[], ...
     'accepted_F',[],'changed',false(0,1),'fallback',false(0,1), ...
@@ -52,11 +66,14 @@ window_history=struct('iteration',[],'checkpoint_iteration',[], ...
     'reference_alpha',[],'reference_required_decrease',[], ...
     'reference_observed_decrease',[],'reference_backtracks',[], ...
     'reference_pg_objective_evals',[],'reference_residual_norm',[], ...
-    'reference_certified',false(0,1));
+    'reference_certified',false(0,1),'event_type',{cell(0,1)});
+recovery_events=struct('iteration',[],'trigger',{cell(0,1)}, ...
+    'source_checkpoint',[],'early_window',false(0,1));
 cache=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN);
 reference=struct('valid',false,'x',[],'F',NaN,'g',[],'fit',NaN, ...
     'iteration',NaN,'source','','certificate',struct());
-stop_reason='';native_error=struct('identifier','','message','');
+stop_reason='';native_exit_reason='';current_event='initial';native_callback_calls=0;
+native_error=struct('identifier','','message','');
 last_x=x0;previous_base=x0;last_iter=0;
 [last_F,last_g,last_fit]=evaluate(x0);
 checkpoint_iter=0;checkpoint_F=last_F;checkpoint_iters=0;
@@ -66,15 +83,20 @@ append_trace();
 native=struct('task',NaN,'iterations',0,'internal_calls',0, ...
     'changed_steps',0,'skipped_updates',0,'memory_pairs',0, ...
     'native_updates',0,'stopped_by_hook',0);
+native_output_available=false;
 if initial_stop
     stop_reason='stopping_tolerance';
 elseif toc(run_timer)>=opts.max_time
     stop_reason='time_limit';
 else
     try
+        if test_native_exit_after==0
+            error('R4A:TestNativeExit','Synthetic native exit before the first accepted callback.');
+        end
         [returned_x,returned_F,returned_g,native]=r4a_lbfgsb_mex( ...
             x0,opts.lbfgs_memory,opts.max_iters,opts.max_total_iters, ...
             @objective,@accepted_step);
+        native_output_available=true;
         % The gateway returns only the last externally accepted point,
         % including when a budget interrupts a pending native line search.
         if ~isequal(returned_x,last_x) || ~isequal(returned_F,last_F) || ...
@@ -100,16 +122,60 @@ else
     catch exception
         if strcmp(exception.identifier,'R4A:ControlledStop') && strcmp(stop_reason,'time_limit')
             % The native callback explicitly reported a wall-clock abort.
+        elseif strcmp(exception.identifier,'R4A:TestNativeExit')
+            stop_reason='native_test_exit';
+            native_error=struct('identifier',exception.identifier,'message',exception.message);
         elseif any(strcmp(exception.identifier,{'R4A:NonfiniteObjective', ...
                 'R4A:LBFGSBFinite','R4A:NonfiniteTransform'}))
             stop_reason='numerical_failure';
             native_error=struct('identifier',exception.identifier,'message',exception.message);
-            fprintf('%s: numerical_failure (%s)\n',spec.id,exception.message);
+            fprintf('%s: native numerical exit (%s)\n',spec.id,exception.message);
         else
             rethrow(exception);
         end
         % Controlled wall-clock aborts retain the last confirmed actual
         % iterate, never an unaccepted line-search or Halpern trial.
+    end
+end
+native_exit_reason=stop_reason;
+% A callback exception prevents MEX output assignment. Before such an
+% exception, every setulb invocation has made exactly one FG/NEW_X callback,
+% so this count preserves the consumed internal budget even without stats.
+native_calls_used=max(native.internal_calls,native_callback_calls);
+work.native_internal_calls=native_calls_used;
+work.native_callback_calls=native_callback_calls;
+recoverable=any(strcmp(stop_reason,{'native_stagnation','line_search_failure', ...
+    'native_stop_before_common_tolerance','numerical_failure','native_test_exit'}));
+if guarded && strcmp(window_reference,'certified_pg') && recoverable
+    if toc(run_timer)>=opts.max_time
+        stop_reason='time_limit';recoverable=false;
+    elseif last_iter>=opts.max_iters
+        stop_reason='iteration_limit';recoverable=false;
+    elseif native_calls_used>=opts.max_total_iters
+        stop_reason='internal_call_limit';recoverable=false;
+    end
+end
+if guarded && strcmp(window_reference,'certified_pg') && recoverable && ...
+        ~stopping.satisfied && last_iter<opts.max_iters && ...
+        toc(run_timer)<opts.max_time && native_calls_used<opts.max_total_iters
+    work.native_recovery_entries=work.native_recovery_entries+1;
+    try
+        continue_with_certified_pg();
+    catch exception
+        if strcmp(exception.identifier,'R4A:ControlledStop') && strcmp(stop_reason,'time_limit')
+            % A budget never forces an early checkpoint or a stale return.
+        elseif any(strcmp(exception.identifier,{'R4A:CertificateRoundoff','R4A:ReferenceRoundoff'}))
+            stop_reason='reference_roundoff_limit';
+        elseif strcmp(exception.identifier,'R4A:CertificateFailure')
+            stop_reason='reference_certificate_failure';
+        elseif strcmp(exception.identifier,'R4A:ReferenceNonfinite')
+            stop_reason='reference_nonfinite';
+        elseif strcmp(exception.identifier,'R4A:NonfiniteObjective')
+            stop_reason='recovery_numerical_failure';
+        else
+            rethrow(exception);
+        end
+        % Keep the last fully evaluated and KKT-checked actual point.
     end
 end
 runtime=toc(run_timer);
@@ -125,10 +191,21 @@ factors=r4_unpack(last_x,problem);
 validation_clock=tic;
 metrics=r4_metrics(factors,problem);
 validation_time=toc(validation_clock);
+if ~native_output_available
+    % A thrown callback prevents assignment of the MEX output structure.
+    % Initial zero placeholders are not observations of native memory/state.
+    native_fields=fieldnames(native);
+    for field_index=1:numel(native_fields)
+        native.(native_fields{field_index})=NaN;
+    end
+end
 details=struct('engine','continuous native L-BFGS-B-C with accepted-step hook', ...
     'base_method','L-BFGS-B','options',opts,'xi',problem.xi, ...
     'native_output',native,'native_error',native_error,'halpern_history',history, ...
+    'native_output_available',native_output_available, ...
     'window_history',window_history, ...
+    'native_exit_reason',native_exit_reason,'native_accepted_steps',work.native_iterations, ...
+    'recovery_events',recovery_events, ...
     'operator_definition','One native line-search-accepted joint-factor step.', ...
     'memory_policy',['Retain earlier native curvature history. For a changed ' ...
     'Halpern or window-fallback point, form s and y from actual consecutive accepted x/g; ' ...
@@ -152,8 +229,9 @@ details=struct('engine','continuous native L-BFGS-B-C with accepted-step hook', 
     'window_policy',['When enabled, construct the selected reference policy at the ' ...
     'first native accepted step after checkpoint Z. Every q accepted steps keep H iff F(H)<=F(Z)+' ...
     '0.5*(F(B)-F(Z)); otherwise use cached B. F includes ridge regularization. ' ...
-    'Native curvature memory is retained, not rewound. Partial final windows ' ...
-    'are not flushed; common KKT is tested at every actual outer point.'], ...
+    'Native curvature memory is retained, not rewound. A recognized native exit ' ...
+    'may close its window early and switch permanently to PG checkpoints. ' ...
+    'Budget exits do not flush partial windows; KKT is tested at every actual point.'], ...
     'stopping_rule','projected_kkt_relative_v1', ...
     'stop_tolerance',opts.stop_tolerance,'stopping',stopping, ...
     'trace_policy','Initial point and every actual accepted outer point; no trial points.', ...
@@ -169,16 +247,28 @@ details.reference_certification_policy=['certified_pg: restart alpha=1 each wind
 details.reference_counter_policy=['reference_certifications and reference_backtracks ', ...
     'describe completed certifications; reference_pg_evaluations counts every ', ...
     'started certificate objective callback, including a later aborted search.'];
+details.recovery_policy=['For certified_pg only, recognized non-KKT native exits ', ...
+    'close an open window at its valid cached reference, or construct a PG-only ', ...
+    'reference when already at a checkpoint. Thereafter every actual step is a ', ...
+    'certified PG checkpoint (q=1). No native restart is attempted. User time, ', ...
+    'iteration and native-call caps, certificate failures and unexpected errors ', ...
+    'are not recovery triggers. Recovery points are not native/Halpern steps.'];
 if guarded && strcmp(window_reference,'certified_pg')
     details.theory_scope=['Certified checkpoint theorem: in exact arithmetic with ', ...
-        'xi>0, well-defined feasible candidates and a continuing completed-window ', ...
-        'process, every checkpoint accumulation point is first-order stationary. ', ...
-        'Finite budgets/native or numerical failures are not KKT success; ', ...
+        'xi>0 and completed windows of at most q steps, every checkpoint ', ...
+        'accumulation point is first-order stationary. Native early exits use ', ...
+        'certified reference completion and PG continuation. Finite budgets ', ...
+        'or certificate numerical failures are not KKT success; ', ...
         'no full-sequence, unique-limit or global-optimality claim.'];
 end
-% The shared compact writer drops raw native_output. These eight scalar
-% state counters are useful for checking retained memory and skipped pairs.
+% The shared compact writer drops raw native_output. Retain both its scalar
+% state counters and availability, without turning missing stats into zeros.
 details.native_state_summary=native;
+details.native_state_summary.available=native_output_available;
+details.native_statistics_policy=['Native state statistics are available only ', ...
+    'when the MEX returns its output structure. Otherwise those fields are NaN; ', ...
+    'observed accepted steps, callback counts and spent internal calls remain ', ...
+    'in work.native_iterations/native_*_callbacks/native_internal_calls.'];
 build_file=fullfile(fileparts(mfilename('fullpath')),'generated','r4a_lbfgsb_build.mat');
 if isfile(build_file)
     build=load(build_file,'build_info');details.build_info=build.build_info;
@@ -213,13 +303,20 @@ result=struct('method',spec.id,'method_spec',spec, ...
     end
 
     function [F,g]=objective(x)
+        native_callback_calls=native_callback_calls+1;
+        work.native_objective_callbacks=work.native_objective_callbacks+1;
         check_time();
         [F,g]=evaluate(x);
         check_time();
     end
 
     function [xnew,Fnew,gnew,stop]=accepted_step(base,Fbase,gbase,k)
+        native_callback_calls=native_callback_calls+1;
+        work.native_accept_callbacks=work.native_accept_callbacks+1;
         check_time();
+        if last_iter>=test_native_exit_after
+            error('R4A:TestNativeExit','Synthetic native exit after the requested accepted steps.');
+        end
         if ~cache.valid || ~isequal(cache.x,base) || ...
                 ~isequal(cache.F,Fbase) || ~isequal(cache.g,gbase)
             error('R4A:LBFGSBCache','Accepted native point missing from the objective cache.');
@@ -346,23 +443,7 @@ result=struct('method',spec.id,'method_spec',spec, ...
                 work.window_rejections=work.window_rejections+1;
                 cache=struct('valid',true,'x',xnew,'F',Fnew,'g',gnew,'fit',fitnew);
             end
-            window_history.iteration(end+1,1)=k;
-            window_history.checkpoint_iteration(end+1,1)=checkpoint_iter;
-            window_history.reference_iteration(end+1,1)=reference.iteration;
-            window_history.checkpoint_F(end+1,1)=checkpoint_F;
-            window_history.reference_F(end+1,1)=reference.F;
-            window_history.candidate_F(end+1,1)=candidate_F;
-            window_history.threshold_F(end+1,1)=threshold_F;
-            window_history.actual_F(end+1,1)=Fnew;
-            window_history.kept_candidate(end+1,1)=keep_candidate;
-            window_history.reference_source{end+1,1}=reference.source;
-            window_history.reference_alpha(end+1,1)=reference.certificate.alpha;
-            window_history.reference_required_decrease(end+1,1)=reference.certificate.required_decrease;
-            window_history.reference_observed_decrease(end+1,1)=reference.certificate.observed_decrease;
-            window_history.reference_backtracks(end+1,1)=reference.certificate.backtracks;
-            window_history.reference_pg_objective_evals(end+1,1)=reference.certificate.pg_objective_evals;
-            window_history.reference_residual_norm(end+1,1)=reference.certificate.residual_norm;
-            window_history.reference_certified(end+1,1)=reference.certificate.certified;
+            append_window_record(k,candidate_F,threshold_F,Fnew,keep_candidate,'scheduled_window');
             checkpoint_iter=k;checkpoint_F=Fnew;
             checkpoint_iters(end+1,1)=k;
             reference.valid=false;
@@ -376,6 +457,7 @@ result=struct('method',spec.id,'method_spec',spec, ...
         cache=struct('valid',true,'x',xnew,'F',Fnew,'g',gnew,'fit',fitnew);
         changed=~isequal(xnew,base);
         last_x=xnew;last_F=Fnew;last_g=gnew;last_fit=fitnew;last_iter=k;
+        work.native_iterations=work.native_iterations+1;
         if scheduled_check && ~keep_candidate
             previous_base=xnew;
         else
@@ -397,6 +479,7 @@ result=struct('method',spec.id,'method_spec',spec, ...
         history.window_check(end+1,1)=scheduled_check;
         history.kept_candidate(end+1,1)=keep_candidate;
         history.candidate_numerical_failure(end+1,1)=candidate_numerical_failure;
+        current_event='native_step';
         append_trace();
         stop=false;
         if common_stop
@@ -404,6 +487,107 @@ result=struct('method',spec.id,'method_spec',spec, ...
         elseif toc(run_timer)>=opts.max_time
             stop_reason='time_limit';stop=true;
         end
+    end
+
+    function continue_with_certified_pg()
+        % No native calls are made after this switch. A cached reference
+        % closes an unfinished window; subsequent PG steps each form a
+        % one-step window with their own freshly reset certificate search.
+        first_recovery=true;
+        stop_reason='';
+        while true
+            if stopping.satisfied
+                stop_reason='stopping_tolerance';break;
+            elseif last_iter>=opts.max_iters
+                stop_reason='iteration_limit';break;
+            end
+            check_time();
+            next_iter=last_iter+1;
+            source_checkpoint=checkpoint_iter;
+            if reference.valid
+                assert(first_recovery && reference.certificate.certified && ...
+                    next_iter<=checkpoint_iter+opts.check_interval, ...
+                    'R4A:RecoveryState','An unfinished native window has an invalid certified reference.');
+                selected_x=reference.x;selected_F=reference.F;
+                selected_g=reference.g;selected_fit=reference.fit;
+            else
+                assert(last_iter==checkpoint_iter,'R4A:RecoveryState', ...
+                    'PG recovery without a cached reference must start at a checkpoint.');
+                [chosen,certificate]=r4a_certify_reference(last_x,last_F,last_g, ...
+                    struct('x',[],'F',Inf),@reference_value);
+                [selected_F,selected_g,selected_fit]=evaluate(chosen.x);
+                selected_x=chosen.x;
+                assert(isequal(selected_F,chosen.F),'R4A:ReferenceCache', ...
+                    'PG recovery objective differs from its gradient cache.');
+                reference=struct('valid',true,'x',selected_x,'F',selected_F, ...
+                    'g',selected_g,'fit',selected_fit,'iteration',next_iter, ...
+                    'source',chosen.source,'certificate',certificate);
+                work.reference_certifications=work.reference_certifications+1;
+                work.reference_backtracks=work.reference_backtracks+certificate.backtracks;
+                work.reference_pg_fallbacks=work.reference_pg_fallbacks+1;
+            end
+            % A completed value/gradient evaluation that exhausts the time
+            % budget must not publish a partially monitored recovery point.
+            check_time();
+            [common_stop,next_stopping]=ntcpf_kkt_test( ...
+                selected_x,selected_g,opts.stop_tolerance);
+            work.kkt_checks=work.kkt_checks+1;
+            if first_recovery
+                event='native_recovery';trigger=native_exit_reason;
+                candidate_F=Inf;
+            else
+                event='pg_recovery';trigger='pg_continuation';
+                % This phase's candidate is the PG reference itself. It
+                % is not a failed Halpern proposal or a native iteration.
+                candidate_F=selected_F;
+            end
+            [keep,threshold]=r4a_window_decision(checkpoint_F,reference.F,candidate_F);
+            append_window_record(next_iter,candidate_F,threshold,selected_F,keep,event);
+            work.window_checks=work.window_checks+1;
+            work.window_rejections=work.window_rejections+double(~keep);
+            work.recovery_checkpoints=work.recovery_checkpoints+1;
+            recovery_events.iteration(end+1,1)=next_iter;
+            recovery_events.trigger{end+1,1}=trigger;
+            recovery_events.source_checkpoint(end+1,1)=source_checkpoint;
+            recovery_events.early_window(end+1,1)=first_recovery && ...
+                next_iter-source_checkpoint<opts.check_interval;
+            % Commit the selected point and its matching KKT/cache state
+            % together; until here last_* still described the old point.
+            last_x=selected_x;last_F=selected_F;last_g=selected_g;
+            last_fit=selected_fit;last_iter=next_iter;stopping=next_stopping;
+            previous_base=selected_x;
+            checkpoint_iter=next_iter;checkpoint_F=selected_F;
+            checkpoint_iters(end+1,1)=next_iter;
+            reference.valid=false;
+            cache=struct('valid',true,'x',last_x,'F',last_F,'g',last_g,'fit',last_fit);
+            current_event=event;
+            append_trace();
+            first_recovery=false;
+            if common_stop
+                stop_reason='stopping_tolerance';break;
+            end
+        end
+    end
+
+    function append_window_record(k,candidate_F,threshold_F,actual_F,keep,event)
+        window_history.iteration(end+1,1)=k;
+        window_history.checkpoint_iteration(end+1,1)=checkpoint_iter;
+        window_history.reference_iteration(end+1,1)=reference.iteration;
+        window_history.checkpoint_F(end+1,1)=checkpoint_F;
+        window_history.reference_F(end+1,1)=reference.F;
+        window_history.candidate_F(end+1,1)=candidate_F;
+        window_history.threshold_F(end+1,1)=threshold_F;
+        window_history.actual_F(end+1,1)=actual_F;
+        window_history.kept_candidate(end+1,1)=keep;
+        window_history.reference_source{end+1,1}=reference.source;
+        window_history.reference_alpha(end+1,1)=reference.certificate.alpha;
+        window_history.reference_required_decrease(end+1,1)=reference.certificate.required_decrease;
+        window_history.reference_observed_decrease(end+1,1)=reference.certificate.observed_decrease;
+        window_history.reference_backtracks(end+1,1)=reference.certificate.backtracks;
+        window_history.reference_pg_objective_evals(end+1,1)=reference.certificate.pg_objective_evals;
+        window_history.reference_residual_norm(end+1,1)=reference.certificate.residual_norm;
+        window_history.reference_certified(end+1,1)=reference.certificate.certified;
+        window_history.event_type{end+1,1}=event;
     end
 
     function F=reference_value(x)
@@ -438,6 +622,7 @@ result=struct('method',spec.id,'method_spec',spec, ...
         trace.iter(end+1,1)=last_iter;
         trace.is_accepted(end+1,1)=true;
         trace.is_checkpoint(end+1,1)=guarded && last_iter==checkpoint_iter;
+        trace.event_type{end+1,1}=current_event;
         if opts.store_trace_factors,trace.x(:,end+1)=last_x;end
     end
 end

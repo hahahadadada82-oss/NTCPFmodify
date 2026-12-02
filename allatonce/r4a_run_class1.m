@@ -1,5 +1,5 @@
 function outdir = r4a_run_class1(cfg)
-%R4A_RUN_CLASS1 Isolated paired run; original 23-method results are read-only.
+%R4A_RUN_CLASS1 Unified paired run for block and whole-variable algorithms.
 % cfg.source_class_dir optionally imports its actual Y, Utrue and saved U0.
 % Solver results are always recomputed into a new output directory.
 root=r4a_setup();
@@ -30,6 +30,13 @@ for name=unique({specs.base_method})
         'Include the unaccelerated %s control for its accelerated variants.',name{1});
 end
 cfg.method_specs=specs;
+if any(ismember({specs.base_method},{'AHALS','HER'}))
+    if ~isfield(cfg,'inner_iters'), cfg.inner_iters=500; end
+    if ~isfield(cfg,'inner_tolerance'), cfg.inner_tolerance=0.1; end
+    if ~isfield(cfg,'trace_objective'), cfg.trace_objective=true; end
+    assert(cfg.inner_tolerance==0.1,'R4U:InnerTolerance', ...
+        'The original AHALS inner kernel uses inner_tolerance=0.1.');
+end
 dependencies=r4a_dependencies(cfg.methods,true);
 engine_signature=engine_identity(dependencies);
 source=inspect_source(cfg);
@@ -63,11 +70,14 @@ else
     save(manifest,'cfg','signature','source_signature','source','environment', ...
         'specs','dependencies','engine_signature','-v7');
 end
-fprintf('Class 1 extension [%d %d %d], rank %d, %s cosine target %.6g.\n', ...
+fprintf('Paired tensor [%d %d %d], rank %d, %s cosine target %.6g.\n', ...
     cfg.cases.dims,cfg.cases.rank,collinearity_mode,cfg.cases.collinearity);
 if cfg.halpern_safeguard
-    fprintf('Halpern acceptance: periodic window q=%d; reference=%s; KKT at every actual iterate.\n', ...
+    fprintf('Halpern acceptance: periodic window q=%d; full-variable reference=%s; KKT at every actual iterate.\n', ...
         cfg.check_interval,cfg.window_reference);
+    if any(strcmp({specs.base_method},'AHALS'))
+        fprintf('AHALS-H preserves the original exact-column reference scan.\n');
+    end
 else
     fprintf('Halpern acceptance: always (unchecked); KKT at every actual iterate.\n');
 end
@@ -141,6 +151,8 @@ for d=1:cfg.datasets
                     result=r4a_run_gn(problem,U0,cfg,method);
                 case 'L-BFGS-B'
                     result=r4a_run_lbfgsb(problem,U0,cfg,method);
+                case {'AHALS','HER'}
+                    result=r4a_run_block(problem,U0,cfg,method);
                 otherwise
                     error('R4A:Base','Unsupported base solver.');
             end
@@ -158,7 +170,7 @@ for d=1:cfg.datasets
         end
     end
 end
-fprintf('Whole-variable solver results saved to %s\n',outdir);
+fprintf('Paired solver results saved to %s\n',outdir);
 r4a_analyze(outdir);
 end
 

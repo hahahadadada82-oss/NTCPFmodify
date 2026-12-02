@@ -1,139 +1,126 @@
-%% REQUIREMENTS: 每次打开 MATLAB 后，在仓库根目录运行 requirements 即可。
-% 自动恢复项目/工具包路径、MinGW 环境，以及整体迭代实验的专用接口。
-% 缺失的 MEX 自动编译；有效的现有 MEX 直接复用，不必再手动 mex -setup。
-% 本文件与 run_experiment.m 同层。也可 run(fullfile(repo,'requirements.m'))。
-% 本脚本不启动实验，也不重复运行求解器测试。
-%
-% 用户配置：D:\mingw81 是编译器根目录，应包含 bin\gcc.exe。
-% 如果实际为 D:\mingw81\mingw64\bin\gcc.exe，会自动识别这一层。
-% 两个工具包留空时优先查找当前仓库，再查找已有路径和常用依赖目录。
-% 已有非空工作区变量会沿用；重启 MATLAB 后使用下面的默认值。
-if ~exist('mingw_root','var') || isempty(mingw_root)
-    mingw_root = 'D:\mingw81';
+%% REQUIREMENTS: 重启 MATLAB 后恢复环境；run_experiments 也会自动调用。
+% 所有实验参数与依赖路径均可在 run_experiments.m 中填写。
+% 独立调用 requirements 默认准备 AHALS/HER/GN/L-BFGS-B 全部依赖。
+% 统一入口通过 requirements_selected_bases 只准备实际选用的引擎。
+% 不下载工具包、不启动正式实验；有效 MEX 复用，缺失/过期才编译。
+if ~exist('mingw_root','var') || isempty(mingw_root), mingw_root='D:\mingw81'; end
+if ~exist('lbfgsb_root','var') || isempty(lbfgsb_root), lbfgsb_root=''; end
+if ~exist('tensorlab_root','var') || isempty(tensorlab_root), tensorlab_root=''; end
+if ~exist('requirements_selected_bases','var') || isempty(requirements_selected_bases)
+    requirements_selected_bases={'AHALS','HER','GN','L-BFGS-B'};
 end
-if ~exist('lbfgsb_root','var') || isempty(lbfgsb_root)
-    lbfgsb_root = '';       % 例如 fullfile(repo,'L-BFGS-B-C-master')
+if ischar(requirements_selected_bases) || isstring(requirements_selected_bases)
+    requirements_selected_bases=cellstr(requirements_selected_bases);
 end
-if ~exist('tensorlab_root','var') || isempty(tensorlab_root)
-    tensorlab_root = '';    % 例如 fullfile(repo,'tensorlab')
-end
-%
-% Standard MEX: L-BFGS-B-C-master/Matlab/lbfgsb_wrapper.<mexext>
-% Whole-variable MEX + record: allatonce/generated/r4a_lbfgsb_mex.<mexext>
-%                              allatonce/generated/r4a_lbfgsb_build.mat
-% MW_MINGW64_LOC and PATH are changed only in this MATLAB process.
-% No download, Add-On installation, setx, restoredefaultpath or savepath.
-% Official manual MinGW setup guidance:
-% https://www.mathworks.com/matlabcentral/answers/313298
-
-requirements_root = fileparts(mfilename('fullpath'));
-assert(exist(fullfile(requirements_root,'revision','r4_setup.m'),'file')==2, ...
-    'R4:RequirementsLocation','Keep requirements.m in the NTCPFmodify repository root.');
-assert(isfile(fullfile(requirements_root,'allatonce','r4a_setup.m')), ...
-    'R4:RequirementsLocation','The current checkout must include the allatonce folder.');
-
-% Restore the compiler's SESSION environment BEFORE querying MEX detection.
-requirements_mingw_root = '';
-if ispc
-    requirements_mingw_root = requirements_restore_mingw(mingw_root);
-    mingw_root = requirements_mingw_root;
-end
-requirements_compiler_ready = false;
-
+assert(iscell(requirements_selected_bases) && ~isempty(requirements_selected_bases), ...
+    'R4:SelectedDependencies','Select AHALS, HER, GN and/or L-BFGS-B.');
+requirements_selected_bases=cellfun(@(x)upper(char(x)), ...
+    requirements_selected_bases,'UniformOutput',false);
+requirements_selected_bases=unique(requirements_selected_bases,'stable');
+assert(all(ismember(requirements_selected_bases,{'AHALS','HER','GN','L-BFGS-B'})), ...
+    'R4:SelectedDependencies','Unsupported dependency family.');
+requirements_need_lbfgsb=any(strcmp(requirements_selected_bases,'L-BFGS-B'));
+requirements_need_gn=any(strcmp(requirements_selected_bases,'GN'));
+requirements_root=fileparts(mfilename('fullpath'));
+assert(isfile(fullfile(requirements_root,'revision','r4_setup.m')) && ...
+    isfile(fullfile(requirements_root,'allatonce','r4a_setup.m')) && ...
+    isfile(fullfile(requirements_root,'run_experiments.m')), ...
+    'R4:RequirementsLocation','Keep requirements.m and run_experiments.m at the project root.');
+addpath(requirements_root,'-begin');
 addpath(fullfile(requirements_root,'revision'),'-begin');
 r4_setup();
 addpath(fullfile(requirements_root,'allatonce'),'-begin');
 r4a_setup();
-
-lbfgsb_root = requirements_find_package(lbfgsb_root,'lbfgsb',requirements_root);
-tensorlab_root = requirements_find_package(tensorlab_root,'tensorlab',requirements_root);
-requirements_lbfgsb_matlab = fullfile(lbfgsb_root,'Matlab');
-addpath(requirements_lbfgsb_matlab,'-begin');
-addpath(genpath(tensorlab_root),'-begin');
-r4a_setup();
-rehash;
-
-%% 标准 L-BFGS-B 接口：存在时复用，缺失时编译一次。
-requirements_binary = fullfile(requirements_lbfgsb_matlab, ...
-    ['lbfgsb_wrapper.',mexext]);
-if exist(requirements_binary,'file')~=3
-    requirements_select_compiler(requirements_mingw_root);
-    requirements_compiler_ready = true;
-    fprintf('Building missing standard L-BFGS-B-C MEX.\n');
-    requirements_binary = r4_build_lbfgsb(lbfgsb_root);
-else
-    fprintf('Reusing existing L-BFGS-B-C MEX: %s\n',requirements_binary);
+% The unified dense-array kernels do not require Tensor Toolbox. Restore a
+% local installation at low priority for older auxiliary scripts if present.
+requirements_toolboxes=dir(fullfile(requirements_root,'tensor_toolbox*'));
+for requirements_i=1:numel(requirements_toolboxes)
+    if requirements_toolboxes(requirements_i).isdir
+        addpath(genpath(fullfile(requirements_toolboxes(requirements_i).folder, ...
+            requirements_toolboxes(requirements_i).name)),'-end');
+    end
 end
-rehash;
-assert(exist('lbfgsb_wrapper','file')==3, ...
-    'R4:MexNotResolved','MATLAB must resolve lbfgsb_wrapper as a MEX (exist == 3).');
-assert(requirements_same_folder(fileparts(which('lbfgsb_wrapper')), ...
-    requirements_lbfgsb_matlab), ...
-    'R4:MixedLbfgsb','lbfgsb_wrapper must resolve from the selected lbfgsb_root/Matlab.');
-
-requirements_tensorlab_functions = {'nlsb_gndl','cpdgen','mtkrprod','mpcg'};
-for requirements_i = 1:numel(requirements_tensorlab_functions)
-    requirements_name = requirements_tensorlab_functions{requirements_i};
-    requirements_resolved = which(requirements_name);
-    assert(~isempty(requirements_resolved) && ...
-        requirements_same_folder(fileparts(requirements_resolved),tensorlab_root), ...
-        'R4:MixedTensorlab', ...
-        ['%s must resolve from the selected tensorlab_root. Check for another ', ...
-         'Tensorlab installation or a shadowing function on the MATLAB path.'], ...
-        requirements_name);
-end
-
-%% GN 接口：按需恢复生成的 MATLAB 文件，不需要 C 编译。
-requirements_gn = r4a_dependencies({'GN'},true);
-
-%% 整体迭代 L-BFGS-B：缺文件、缺记录或接口失效时才重建。
-requirements_generated = fullfile(requirements_root,'allatonce','generated');
-requirements_rebuild_reason = requirements_hook_status( ...
-    requirements_generated,lbfgsb_root);
-if ~isempty(requirements_rebuild_reason)
-    fprintf('Preparing whole-variable L-BFGS-B hook: %s\n',requirements_rebuild_reason);
-    if ~requirements_compiler_ready
+requirements_mingw_root=''; requirements_compiler_ready=false;
+if requirements_need_lbfgsb
+    if ispc
+        requirements_mingw_root=requirements_restore_mingw(mingw_root);
+        mingw_root=requirements_mingw_root;
+    end
+    lbfgsb_root=requirements_find_package(lbfgsb_root,'lbfgsb',requirements_root);
+    requirements_lbfgsb_matlab=fullfile(lbfgsb_root,'Matlab');
+    addpath(requirements_lbfgsb_matlab,'-begin');
+    requirements_binary=fullfile(requirements_lbfgsb_matlab,['lbfgsb_wrapper.',mexext]);
+    if exist(requirements_binary,'file')~=3
         requirements_select_compiler(requirements_mingw_root);
-        requirements_compiler_ready = true;
+        requirements_compiler_ready=true;
+        fprintf('Building missing standard L-BFGS-B-C MEX.\n');
+        requirements_binary=r4_build_lbfgsb(lbfgsb_root);
+    else
+        fprintf('Reusing standard L-BFGS-B-C MEX: %s\n',requirements_binary);
     end
-    r4a_build_lbfgsb(lbfgsb_root);
-else
-    fprintf('Reusing whole-variable L-BFGS-B MEX: %s\n',which('r4a_lbfgsb_mex'));
+    rehash;
+    assert(exist('lbfgsb_wrapper','file')==3 && ...
+        requirements_same_folder(fileparts(which('lbfgsb_wrapper')),requirements_lbfgsb_matlab), ...
+        'R4:MixedLbfgsb','The standard MEX must resolve from the selected lbfgsb_root/Matlab.');
 end
-r4a_setup();
-rehash;
-assert(exist('r4a_lbfgsb_mex','file')==3 && ...
-    requirements_same_folder(fileparts(which('r4a_lbfgsb_mex')),requirements_generated), ...
-    'R4:WholeVariableMex','The whole-variable MEX must resolve from this checkout''s allatonce/generated.');
-
-%% 最终检查：原交替实验和当前整体迭代实验分别报告。
-requirements_methods = r4_method_ids();
-requirements_report = r4_dependencies(requirements_methods,true);
-requirements_allatonce_methods = r4a_method_ids();
-requirements_allatonce_report = r4a_dependencies(requirements_allatonce_methods,true);
-assert(requirements_allatonce_report.all_available);
-
+if requirements_need_gn
+    tensorlab_root=requirements_find_package(tensorlab_root,'tensorlab',requirements_root);
+    addpath(genpath(tensorlab_root),'-begin');
+    r4a_setup(); rehash;
+    requirements_tensorlab_functions={'nlsb_gndl','cpdgen','mtkrprod','mpcg'};
+    for requirements_i=1:numel(requirements_tensorlab_functions)
+        requirements_name=requirements_tensorlab_functions{requirements_i};
+        requirements_resolved=which(requirements_name);
+        assert(~isempty(requirements_resolved) && ...
+            requirements_same_folder(fileparts(requirements_resolved),tensorlab_root), ...
+            'R4:MixedTensorlab','%s must resolve from the selected Tensorlab installation.',requirements_name);
+    end
+    requirements_gn=r4a_dependencies({'GN'},true);
+end
+if requirements_need_lbfgsb
+    requirements_generated=fullfile(requirements_root,'allatonce','generated');
+    requirements_rebuild_reason=requirements_hook_status(requirements_generated,lbfgsb_root);
+    if ~isempty(requirements_rebuild_reason)
+        fprintf('Preparing whole-variable L-BFGS-B hook: %s\n',requirements_rebuild_reason);
+        if ~requirements_compiler_ready
+            requirements_select_compiler(requirements_mingw_root);
+            requirements_compiler_ready=true;
+        end
+        r4a_build_lbfgsb(lbfgsb_root);
+    else
+        fprintf('Reusing whole-variable L-BFGS-B MEX: %s\n',which('r4a_lbfgsb_mex'));
+    end
+    r4a_setup(); rehash;
+    assert(exist('r4a_lbfgsb_mex','file')==3 && ...
+        requirements_same_folder(fileparts(which('r4a_lbfgsb_mex')),requirements_generated), ...
+        'R4:WholeVariableMex','The dedicated MEX must resolve from this project''s allatonce/generated.');
+end
+requirements_report=r4a_dependencies(requirements_selected_bases,true);
+assert(requirements_report.all_available);
 fprintf('\nMATLAB: %s\nPlatform: %s\nProject: %s\n',version,computer,requirements_root);
-if ispc, fprintf('MinGW root: %s\n',requirements_mingw_root); end
-fprintf('L-BFGS-B-C root: %s\nTensorlab root: %s\n',lbfgsb_root,tensorlab_root);
-fprintf('\nResolved project and solver entry points:\n');
-requirements_show = {'r4_setup','r4a_setup','run_experiment', ...
-    'lbfgsb_wrapper','r4a_lbfgsb_mex','nlsb_gndl','cpdgen','mtkrprod','mpcg'};
-for requirements_i = 1:numel(requirements_show)
-    requirements_name = requirements_show{requirements_i};
-    requirements_resolved = which(requirements_name);
-    if isempty(requirements_resolved)
-        requirements_resolved = '(not on path; root scripts are run from the checkout)';
-    end
-    fprintf('  %-20s %s\n',requirements_name,requirements_resolved);
+fprintf('Selected engines: %s\n',strjoin(requirements_selected_bases,', '));
+if requirements_need_lbfgsb
+    if ispc, fprintf('MinGW root: %s\n',requirements_mingw_root); end
+    fprintf('L-BFGS-B-C root: %s\n',lbfgsb_root);
 end
-
-fprintf('\nAlternating experiment: %d method dependencies ready.\n',numel(requirements_methods));
-fprintf('Whole-variable experiment: %d configuration dependencies ready.\n',numel(requirements_allatonce_methods));
-fprintf(['环境配置完成。两个 L-BFGS-B 接口和 GN 接口均已就绪。\n', ...
-    '以后重启 MATLAB 后，在仓库根目录运行 requirements 即可。\n', ...
-    '修改 run_experiment.m 中的配置后运行：\n', ...
-    '  run(fullfile(requirements_root,''run_experiment.m''));\n']);
+if requirements_need_gn, fprintf('Tensorlab root: %s\n',tensorlab_root); end
+fprintf('\nResolved project and selected solver entry points:\n');
+requirements_show={'run_experiments','r4_setup','r4a_setup','r4a_run_block'};
+if requirements_need_lbfgsb
+    requirements_show=[requirements_show,{'lbfgsb_wrapper','r4a_lbfgsb_mex'}];
+end
+if requirements_need_gn
+    requirements_show=[requirements_show,{'nlsb_gndl','cpdgen','mtkrprod','mpcg'}];
+end
+for requirements_i=1:numel(requirements_show)
+    requirements_name=requirements_show{requirements_i};
+    requirements_resolved=which(requirements_name);
+    assert(~isempty(requirements_resolved),'R4:EntryPoint','Missing %s from the current project path.',requirements_name);
+    fprintf('  %-22s %s\n',requirements_name,requirements_resolved);
+end
+fprintf(['\n环境恢复完成。以后只需修改 run_experiments.m 的配置区并运行该文件。\n', ...
+    'auto_setup=true 会按所选方法自动恢复路径和准备接口。\n', ...
+    'AHALS/HER-only 实验不会要求 Tensorlab、MEX 或 MinGW。\n']);
 
 function compiler_root = requirements_restore_mingw(requested)
 % MathWorks detects a manual MinGW installation through MW_MINGW64_LOC.

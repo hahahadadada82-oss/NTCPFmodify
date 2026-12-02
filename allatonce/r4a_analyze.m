@@ -13,7 +13,7 @@ files=files(~contains({files.name},'.partial.'));
 assert(~isempty(files),'No completed solver files in %s.',outdir);
 rows=repmat(row_template(),numel(files),1);
 runs=cell(numel(files),1);
-fprintf('[all-at-once analysis] Reading %d compact result files.\n',numel(files));
+fprintf('[paired analysis] Reading %d compact result files.\n',numel(files));
 clock=tic;
 for k=1:numel(files)
     loaded=load(fullfile(files(k).folder,files(k).name),'result'); r=loaded.result;
@@ -23,7 +23,10 @@ for k=1:numel(files)
     guarded=window_enabled && spec.is_halpern;
     mode='always'; if guarded, mode='periodic_window'; end
     reference_mode='none';
-    if guarded, reference_mode=configured_reference; end
+    if guarded
+        reference_mode=configured_reference;
+        if strcmp(spec.base_method,'AHALS'), reference_mode='exact_column_scan'; end
+    end
     if guarded
         assert(isfield(r,'halpern_safeguard') && r.halpern_safeguard && ...
             isfield(r,'acceptance_mode') && strcmp(r.acceptance_mode,mode) && ...
@@ -100,13 +103,19 @@ for k=1:numel(files)
     row.reference_backtracks=number(r,'work','reference_backtracks');
     row.reference_pg_fallbacks=number(r,'work','reference_pg_fallbacks');
     row.reference_native_certified=number(r,'work','reference_native_certified');
+    row.native_iterations=number(r,'work','native_iterations');
+    row.native_recovery_entries=number(r,'work','native_recovery_entries');
+    row.recovery_checkpoints=number(r,'work','recovery_checkpoints');
+    if isfield(r,'details') && isfield(r.details,'native_exit_reason')
+        row.native_exit_reason=r.details.native_exit_reason;
+    end
     rows(k)=row;
     runs{k}=struct('problem_id',r.problem_id,'method',spec.id,'trace', ...
         struct('t',t,'iter',r.trace.iter(:),'fit',fit,'kkt_rel',values, ...
         'is_accepted',r.trace.is_accepted(:)));
     clear r loaded;
     if k==numel(files) || mod(k,100)==0
-        fprintf('[all-at-once analysis] Read %d/%d (%.1f s).\n',k,numel(files),toc(clock));
+        fprintf('[paired analysis] Read %d/%d (%.1f s).\n',k,numel(files),toc(clock));
     end
 end
 quality=struct2table(rows);
@@ -178,29 +187,49 @@ if ~strcmp(collinearity_mode,'not_applicable')
     case_label=sprintf('%s, %s cosine=%.6g',case_label, ...
         collinearity_mode,cfg.cases.collinearity);
 end
-if window_enabled
-    case_label=sprintf('%s, H window q=%d (%s)',case_label,cfg.check_interval,configured_reference);
-else
-    case_label=[case_label,', H unchecked'];
-end
-for base={'GN','L-BFGS-B'}
+tensor_label=case_label;
+case_label=acceptance_label(tensor_label,methods,window_enabled,cfg.check_interval,configured_reference);
+% The screening profiles use the fastest of ALL selected methods as the
+% denominator. Family profiles below answer a different, within-family question.
+export_profile(outdir,'all_methods_kkt_profile',ids,methods,kkt_times, ...
+    sprintf('All methods: %s; KKT <= %.0e; %d pairs',case_label,cfg.kkt_target,n), ...
+    'Fraction reaching the common regularized KKT tolerance');
+export_profile(outdir,'all_methods_objective_gap_profile',ids,methods,gap_times, ...
+    sprintf('All methods: %s; gap fraction %.0e; %d pairs',case_label,cfg.gap_fraction,n), ...
+    'Fraction reaching the best-observed data-fit gap target');
+for base={'AHALS','GN','L-BFGS-B'}
     isbase=false(1,m);
     for k=1:m
         spec=r4a_method_spec(methods{k}); isbase(k)=strcmp(spec.base_method,base{1});
+        if strcmp(base{1},'AHALS') && strcmp(spec.id,'HER'), isbase(k)=true; end
     end
     if ~any(isbase), continue; end
     key=regexprep(base{1},'[^a-zA-Z0-9]','_');
+    family_label=acceptance_label(tensor_label,methods(isbase),window_enabled,cfg.check_interval,configured_reference);
     export_profile(outdir,[key,'_kkt_profile'],ids,methods(isbase),kkt_times(:,isbase), ...
-        sprintf('%s: %s; KKT <= %.0e; %d pairs',base{1},case_label,cfg.kkt_target,n), ...
+        sprintf('%s: %s; KKT <= %.0e; %d pairs',base{1},family_label,cfg.kkt_target,n), ...
         'Fraction reaching the common regularized KKT tolerance');
     export_profile(outdir,[key,'_objective_gap_profile'],ids,methods(isbase),gap_times(:,isbase), ...
-        sprintf('%s: %s; gap fraction %.0e; %d pairs',base{1},case_label,cfg.gap_fraction,n), ...
+        sprintf('%s: %s; gap fraction %.0e; %d pairs',base{1},family_label,cfg.gap_fraction,n), ...
         'Fraction reaching the best-observed data-fit gap target');
-    plot_quality(quality,methods(isbase),base{1},outdir,key,case_label);
+    plot_quality(quality,methods(isbase),base{1},outdir,key,family_label);
+end
+% Compare all selected baseline methods on one shared time scale.
+controls=ismember(methods,{'AHALS','HER','GN','L-BFGS-B'});
+if sum(controls)>1
+    export_profile(outdir,'baseline_kkt_profile',ids,methods(controls),kkt_times(:,controls), ...
+        sprintf('Baseline methods: %s; KKT <= %.0e; %d pairs',tensor_label,cfg.kkt_target,n), ...
+        'Fraction reaching the common regularized KKT tolerance');
+    export_profile(outdir,'baseline_objective_gap_profile',ids,methods(controls),gap_times(:,controls), ...
+        sprintf('Baseline methods: %s; gap fraction %.0e; %d pairs',tensor_label,cfg.gap_fraction,n), ...
+        'Fraction reaching the best-observed data-fit gap target');
+    plot_quality(quality,methods(controls),'Baseline',outdir,'baseline',tensor_label);
 end
 policy=struct('target','First online actual accepted-point hit within the shared time budget.', ...
     'acceptance','Optional periodic half-reference-descent test uses F_xi; KKT is checked at every actual point in both modes.', ...
-    'reference','certified_pg adds a PG progress certificate; native means legacy nonincrease-only reference. Old manifests retain native semantics.', ...
+    'reference','Guarded AHALS uses its original exact-column scan. Guarded GN/L-BFGS-B uses certified_pg; old native-only manifests retain historical semantics.', ...
+    'recovery','For certified guarded GN/L-BFGS-B only, native failure can complete a window early and switch permanently to PG checkpoints; recovery time/work is included and reported separately.', ...
+    'profile_denominator','all_methods profiles compare against the fastest selected method in each paired start; family and baseline profiles use only their displayed methods.', ...
     'gap_reference','Best unregularized fit observed across all configured methods in this paired start; not a certified optimum.', ...
     'final_quality','Last recorded accepted point within the budget; terminal offline diagnostics are separately named.', ...
     'speedup','Base time / accelerated time, summarized only when both hit KKT; separate success/failure counts use all paired starts.', ...
@@ -208,7 +237,28 @@ policy=struct('target','First online actual accepted-point hit within the shared
 report=struct('quality',quality,'paired',paired,'summary',aggregate, ...
     'coverage',coverage,'policy',policy);
 save(fullfile(outdir,'allatonce_analysis.mat'),'report','gap_reference','-v7');
-fprintf('Saved per-engine profiles, endpoint distributions, and paired_acceleration_summary.csv.\n');
+fprintf('Saved all-method/family profiles, endpoint distributions, and paired_acceleration_summary.csv.\n');
+end
+
+function label=acceptance_label(tensor_label,methods,enabled,q,reference)
+has_block=false; has_whole=false;
+for k=1:numel(methods)
+    spec=r4a_method_spec(methods{k});
+    if ~spec.is_halpern, continue; end
+    has_block=has_block || strcmp(spec.base_method,'AHALS');
+    has_whole=has_whole || any(strcmp(spec.base_method,{'GN','L-BFGS-B'}));
+end
+label=tensor_label;
+if ~(has_block || has_whole), return; end
+if ~enabled
+    label=[label,', H unchecked']; return;
+end
+if has_block && has_whole
+    reference=sprintf('block: exact columns; whole: %s',reference);
+elseif has_block
+    reference='exact columns';
+end
+label=sprintf('%s, H window q=%d (%s)',label,q,reference);
 end
 
 function row=row_template()
@@ -229,7 +279,9 @@ row=struct('problem','','dataset',NaN,'start',NaN,'method','','base_method','', 
     'halpern_calls',NaN,'coefficient_fallbacks',NaN, ...
     'window_checks',NaN,'window_rejections',NaN,'window_reference_reuses',NaN, ...
     'reference_certifications',NaN,'reference_pg_evaluations',NaN, ...
-    'reference_backtracks',NaN,'reference_pg_fallbacks',NaN,'reference_native_certified',NaN);
+    'reference_backtracks',NaN,'reference_pg_fallbacks',NaN,'reference_native_certified',NaN, ...
+    'native_iterations',NaN,'native_recovery_entries',NaN,'recovery_checkpoints',NaN, ...
+    'native_exit_reason','');
 end
 
 function valid=eligible(trace,budget)
@@ -328,17 +380,34 @@ policy=['All-failed problems remain in the denominator. Display ends at tau=100;
     'success_fraction counts all finite hits, including ratios beyond the plotted range.'];
 save(fullfile(outdir,[name,'.mat']),'tau','rho','ratios','ids','methods', ...
     'costs','success_fraction','policy','-v7');
-fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,24,20]);
+large=numel(methods)>24;
+width=26; height=20;
+if large, width=36; height=25+0.42*ceil(numel(methods)/3); end
+fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,width,height]);
 guard=onCleanup(@()close(fig)); %#ok<NASGU>
 ax=axes(fig); hold(ax,'on');
+engines=cell(size(methods));
+for k=1:numel(methods)
+    spec=r4a_method_spec(methods{k}); engines{k}=spec.base_method;
+end
+mixed=numel(unique(engines))>1;
 for k=1:numel(methods)
     style=method_style(methods{k});
+    if mixed, style=mixed_method_style(methods{k},style); end
+    mark=unique(round(linspace(1,numel(tau),min(8,numel(tau)))));
     stairs(ax,tau,rho(:,k),'Color',style.color,'LineStyle',style.line_style, ...
         'LineWidth',1.5,'DisplayName',methods{k});
+    plot(ax,tau(mark),rho(mark,k),'Color',style.color,'LineStyle','none', ...
+        'Marker',style.marker,'MarkerSize',4,'HandleVisibility','off');
 end
 set(ax,'XScale','log','FontSize',10); xlim(ax,[1,100]); ylim(ax,[0,1.02]);
 grid(ax,'on'); xlabel(ax,'Time ratio \tau'); ylabel(ax,ylabel_text);
-title(ax,heading,'Interpreter','none');
+% Split the long tensor/policy subtitle so it stays inside printed figures.
+separator=strfind(heading,': ');
+if ~isempty(separator)
+    heading={heading(1:separator(1)-1),heading(separator(1)+2:end)};
+end
+title(ax,heading,'Interpreter','none','FontSize',9);
 legend(ax,'show','Location','southoutside','NumColumns',3,'FontSize',9,'Interpreter','none');
 exportgraphics(fig,fullfile(outdir,[name,'.pdf']),'ContentType','vector');
 end
@@ -380,6 +449,20 @@ spec=r4a_method_spec(id);
 if spec.is_halpern
     style=r4_method_style(spec.halpern_method);
 else
-    style=struct('color',[0,0,0],'line_style','-');
+    style=r4_method_style(spec.id);
 end
+end
+
+function style=mixed_method_style(id,style)
+% Keep native controls distinct; encode engine and Halpern family jointly
+% when several engines share the same coefficient/projection configuration.
+spec=r4a_method_spec(id);
+if ~spec.is_halpern, return; end
+engines={'AHALS','GN','L-BFGS-B'}; families={'HC','HA','HFA','HFB'};
+base=find(strcmp(spec.base_method,engines));
+family=find(strcmp(spec.stepmethod,families));
+palette=0.75*hsv(12); color=palette((base-1)*4+family,:);
+if strcmp(spec.modification,'E'), color=0.72*color; end
+if strcmp(spec.modification,'R'), color=0.65*color+0.35; end
+style.color=color;
 end
