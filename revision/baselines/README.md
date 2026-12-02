@@ -7,7 +7,7 @@ run('requirements.m');
 run('revision/round2/rr2_stage1_tau.m');
 ```
 
-The setup script configures project and external-package paths, reuses an existing compiled lbfgsb_wrapper, and compiles only when the MEX is missing. Missing package locations are reported with path instructions. The manual install and addpath commands below remain useful for first installation or troubleshooting. The two-stage experiment is documented in [the Chinese workflow](../round2/README_zh.md); Stage 2 starts only after the author selects methods.
+The setup script configures project and external-package paths and reuses a compiled `lbfgsb_wrapper` only when its initialized-workspace build record matches the current sources and binary. A missing or stale build is compiled automatically. Missing package locations are reported with path instructions. The manual install and addpath commands below remain useful for first installation or troubleshooting. The two-stage experiment is documented in [the Chinese workflow](../round2/README_zh.md); Stage 2 starts only after the author selects methods.
 
 All solvers, including the two external adapters, use the global ridge objective for optimization, acceptance/reference decisions and KKT stopping:
 
@@ -51,9 +51,9 @@ addpath('/absolute/path/to/L-BFGS-B-C/Matlab');
 r4_dependencies({'L-BFGS-B'},true);
 ```
 
-`r4_build_lbfgsb` uses the same source files and compiler flags as upstream `Matlab/compile_mex.m`, while omitting its large demonstration problems. It does not alter the official numerical source. A MATLAB-compatible C compiler is required. Compilation and execution must be verified on the machine used for the reported experiments.
+`r4_build_lbfgsb` uses the same numerical source files and compiler flags as upstream `Matlab/compile_mex.m`, while omitting its large demonstration problems. It compiles a temporary copy of the upstream wrapper in which only the `wa` allocation changes from `mxMalloc` to `mxCalloc`, matching the continuous hook's zero-initialized storage. The downloaded wrapper and numerical source files remain untouched. This removes allocator-history dependence reproduced by the identity self-test; it retains upstream memory-refresh behavior and does not claim to repair all compact-matrix bookkeeping. Build provenance is saved in the external package's `Matlab/r4_lbfgsb_build.mat`. A MATLAB-compatible C compiler is required. See [the identity-check diagnosis](../../allatonce/IDENTITY_CHECK_FIX.md). Compilation and execution must be verified on the machine used for the reported experiments.
 
-The documented high-level upstream call is `[x,f,info]=lbfgsb(fcn,l,u,opts)`. For correct accepted-iterate tracing, this project calls its **unchanged official MEX** directly:
+The documented high-level upstream call is `[x,f,info]=lbfgsb(fcn,l,u,opts)`. For accepted-iterate tracing, this project calls the native wrapper with the initialized-workspace allocation described above; its MATLAB signature is unchanged:
 
 ```matlab
 [f,x,task,iterations,internal_calls] = lbfgsb_wrapper( ...

@@ -1,0 +1,67 @@
+{
+  "scope": "Standalone original/patched C kernels; MATLAB MEX was not executed",
+  "all_inputs_except_workspace_identical": true,
+  "workspace_double_index_zero_based": 350,
+  "workspace_double_index_fortran": 351,
+  "workspace_value": 1.8807072691783908,
+  "partition": "snd(6,6), m=5, leading dimension=10",
+  "original_vs_patched_zero_initialized_bitwise_equal": true,
+  "independent_spd_optimum_sanity_passed": true,
+  "unique_optimum_objective": -0.22479107025667713,
+  "first_divergent_native_call": 6,
+  "first_divergent_x_max_abs": 0.9092338295374447,
+  "final_relative_x_error": 7.554692545710792e-09,
+  "zero_initialized": {
+    "accepted_steps": 15,
+    "native_calls": 32,
+    "task": 2,
+    "F": -0.22479107025667688,
+    "x": [
+      0.0,
+      0.0,
+      0.0,
+      0.17502413444396644,
+      0.1804436649655731,
+      0.037118257369739505,
+      0.0,
+      0.0,
+      0.0,
+      0.04873151893802596,
+      0.08575311785338914,
+      0.039988915235858374
+    ],
+    "distance_to_unique_optimum": 6.5976898339233405e-09,
+    "objective_gap_to_unique_optimum": 2.498001805406602e-16,
+    "projected_gradient_norm": 7.045717086191791e-08
+  },
+  "one_dirty_double": {
+    "accepted_steps": 15,
+    "native_calls": 31,
+    "task": 2,
+    "F": -0.2247910702566771,
+    "x": [
+      0.0,
+      0.0,
+      0.0,
+      0.17502413363285102,
+      0.18044366323318325,
+      0.03711825628125129,
+      0.0,
+      0.0,
+      0.0,
+      0.048731514148600184,
+      0.08575311320498659,
+      0.039988912463991756
+    ],
+    "distance_to_unique_optimum": 1.313514283526383e-09,
+    "objective_gap_to_unique_optimum": 2.7755575615628914e-17,
+    "projected_gradient_norm": 1.3925489971862743e-08
+  },
+  "reproduction_compiler": "gcc (Debian 14.2.0-19) 14.2.0",
+  "reproduction_compile_flags": "-O2 -shared -fPIC -UDEBUG, linked -lm",
+  "source_sha256": {
+    "lbfgsb.c": "9bd7bebb23d4e9b302cc581f428c936f2c54af301d3d8bb85aeb3539aa7d96d6",
+    "patched.c": "7e62f5abd90e446421c5a40f484073cb591620b3edd77c63e8adcbead3f440ac",
+    "subalgorithms.c": "6b446fd421c4cbf93d4876a43e337e03e6be8dd3fe73148fdf52c3528997ab2d"
+  }
+}

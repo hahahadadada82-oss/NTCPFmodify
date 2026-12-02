@@ -50,10 +50,11 @@ if requirements_need_lbfgsb
     requirements_lbfgsb_matlab=fullfile(lbfgsb_root,'Matlab');
     addpath(requirements_lbfgsb_matlab,'-begin');
     requirements_binary=fullfile(requirements_lbfgsb_matlab,['lbfgsb_wrapper.',mexext]);
-    if exist(requirements_binary,'file')~=3
+    requirements_standard_reason=requirements_standard_status(lbfgsb_root,requirements_root);
+    if ~isempty(requirements_standard_reason)
         requirements_select_compiler(requirements_mingw_root);
         requirements_compiler_ready=true;
-        fprintf('Building missing standard L-BFGS-B-C MEX.\n');
+        fprintf('Preparing original L-BFGS-B-C MEX: %s\n',requirements_standard_reason);
         requirements_binary=r4_build_lbfgsb(lbfgsb_root);
     else
         fprintf('Reusing standard L-BFGS-B-C MEX: %s\n',requirements_binary);
@@ -62,6 +63,9 @@ if requirements_need_lbfgsb
     assert(exist('lbfgsb_wrapper','file')==3 && ...
         requirements_same_folder(fileparts(which('lbfgsb_wrapper')),requirements_lbfgsb_matlab), ...
         'R4:MixedLbfgsb','The standard MEX must resolve from the selected lbfgsb_root/Matlab.');
+    requirements_standard_reason=requirements_standard_status(lbfgsb_root,requirements_root);
+    assert(isempty(requirements_standard_reason),'R4:OriginalLbfgsbBuild', ...
+        'The original MEX build could not be verified: %s',requirements_standard_reason);
 end
 if requirements_need_gn
     tensorlab_root=requirements_find_package(tensorlab_root,'tensorlab',requirements_root);
@@ -192,6 +196,86 @@ if ispc
         'R4:MinGWConfiguration','The selected C compiler is not the configured MinGW installation.');
 end
 fprintf('C compiler ready: %s\n',selected(1).Name);
+end
+
+function reason = requirements_standard_status(source_root,repo_root)
+% Legacy official wrappers used uninitialized wa. Rebuild them once, and
+% verify the copied-wrapper policy plus every native source/header/binary.
+reason='';
+matlab_dir=fullfile(source_root,'Matlab');
+binary=fullfile(matlab_dir,['lbfgsb_wrapper.',mexext]);
+record=fullfile(matlab_dir,'r4_lbfgsb_build.mat');
+if ~isfile(binary), reason='standard MEX is missing'; return; end
+if ~isfile(record), reason='initialized-workspace build record is missing'; return; end
+try
+    saved=load(record,'build_info');
+catch
+    reason='standard MEX build record cannot be read'; return;
+end
+needed={'schema','workspace_policy','source_root','upstream_wrapper_sha256', ...
+    'patched_wrapper_sha256','source_files','source_sha256','builder_sha256', ...
+    'patcher_sha256','binary_sha256','matlab_release','mex_extension'};
+if ~isfield(saved,'build_info') || ~isstruct(saved.build_info) || ...
+        ~isscalar(saved.build_info) || ~all(isfield(saved.build_info,needed))
+    reason='standard MEX build record is incomplete'; return;
+end
+info=saved.build_info;
+if ~strcmp(info.schema,'r4_lbfgsb_zero_workspace_v1') || ...
+        ~strcmp(info.workspace_policy,'zero_initialized_wa')
+    reason='standard MEX does not certify initialized native work storage'; return;
+end
+if ~requirements_same_folder(info.source_root,source_root)
+    reason='standard MEX source installation changed'; return;
+end
+if ~strcmp(info.matlab_release,version('-release')) || ~strcmp(info.mex_extension,mexext)
+    reason='MATLAB release or platform differs from the standard MEX build'; return;
+end
+baselines=fullfile(repo_root,'revision','baselines');
+if ~strcmp(info.builder_sha256,requirements_file_hash(fullfile(baselines,'r4_build_lbfgsb.m'))) || ...
+        ~strcmp(info.patcher_sha256,requirements_file_hash(fullfile(baselines,'r4_patch_lbfgsb_wrapper.m')))
+    reason='standard MEX builder or workspace-initialization patch changed'; return;
+end
+wrapper=fullfile(matlab_dir,'lbfgsb_wrapper.c');
+if ~strcmp(info.upstream_wrapper_sha256,requirements_file_hash(wrapper)) || ...
+        ~strcmp(info.patched_wrapper_sha256,requirements_text_hash(r4_patch_lbfgsb_wrapper(fileread(wrapper))))
+    reason='standard MEX wrapper source changed'; return;
+end
+expected={'src/lbfgsb.c','src/linesearch.c','src/subalgorithms.c','src/print.c', ...
+    'src/linpack.c','src/miniCBLAS.c','src/timer.c','src/lbfgsb.h'};
+if ~isequal(info.source_files,expected) || ~iscell(info.source_sha256) || ...
+        numel(info.source_sha256)~=numel(expected)
+    reason='standard MEX native-source record is incomplete'; return;
+end
+for j=1:numel(expected)
+    path=fullfile(source_root,strrep(expected{j},'/',filesep));
+    if ~isfile(path)
+        reason=['standard MEX native source is missing: ',expected{j}]; return;
+    end
+    if ~strcmp(info.source_sha256{j},requirements_file_hash(path))
+        reason=['standard MEX native source changed: ',expected{j}]; return;
+    end
+end
+if ~strcmp(info.binary_sha256,requirements_file_hash(binary))
+    reason='standard MEX binary differs from its initialized-workspace build record';
+end
+end
+
+function value=requirements_file_hash(path)
+fid=fopen(path,'rb');
+if fid<0, error('R4:BuildProvenance','Cannot read build input: %s',path); end
+guard=onCleanup(@()fclose(fid)); %#ok<NASGU>
+bytes=fread(fid,Inf,'*uint8');
+digest=java.security.MessageDigest.getInstance('SHA-256');
+digest.update(typecast(bytes(:),'int8'));
+raw=typecast(digest.digest(),'uint8');
+value=lower(reshape(dec2hex(raw,2).',1,[]));
+end
+
+function value=requirements_text_hash(text)
+digest=java.security.MessageDigest.getInstance('SHA-256');
+digest.update(typecast(uint8(unicode2native(text,'UTF-8')),'int8'));
+raw=typecast(digest.digest(),'uint8');
+value=lower(reshape(dec2hex(raw,2).',1,[]));
 end
 
 function reason = requirements_hook_status(generated,source_root)

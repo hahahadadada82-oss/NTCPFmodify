@@ -87,3 +87,23 @@ result directory because solver sources changed. The helper
 `r4a_restart_class1_after_fix(old_dir)` preserves the old configuration and
 reuses its saved tensors/initial factors while recomputing solver results
 under one current source version. It does not bypass signature checks.
+
+## Native identity and workspace initialization, 2026-12-02
+
+The earlier standalone parity tests initialized both native workspaces to
+zero. They did not cover the ordinary MATLAB wrapper's `mxMalloc` storage.
+A new C regression reproduces the reported kind of identity failure by
+changing only one initially unwritten native workspace value. It verifies
+exact identity through 15 accepted steps when both workspaces are zeroed,
+and independently checks the constrained quadratic's optimum and KKT
+conditions. Source, compiler details and measured differences are retained
+in [the focused diagnosis and evidence](IDENTITY_CHECK_FIX.md).
+
+The standard builder now compiles a temporary wrapper copy that allocates
+`wa` using `mxCalloc`, matching the continuous hook. Setup verifies a build
+record and rebuilds old ordinary binaries automatically. The native kernel
+and its existing memory-refresh behavior remain unchanged. The strict
+identity threshold is retained, with more diagnostic information on failure.
+This addresses initialization-dependent parity, not all upstream compact
+matrix cache bookkeeping. MATLAB MEX execution remains a local validation
+requirement; no tensor experiment was run in this development environment.
