@@ -45,8 +45,11 @@ settings.seed = 35512;
 settings.max_iters = 1000;
 settings.max_time = 60;                % 每个方法/instance/初值的秒数预算，须有限且 > 0
 settings.kkt_tolerance = 1e-6;         % 所有方法在每个实际迭代点检查相同的正则化 KKT
-% 当前整体迭代扩展固定 check=0：直接接受有限的投影后加速点。
-% 原生 GN 信赖域 / L-BFGS-B 线搜索仍属于基础更新 T；这里不添加外层回溯。
+settings.halpern_safeguard = false;    % true：启用 sliding-window 周期检查；false：直接接受加速点
+settings.check_interval = 5;          % q：每 q 个外层迭代点检查一次；q=1 即每步检查
+% 窗口检查决定是否接受加速；KKT 停机检查始终每步执行。
+% 检查失败时采用从上一个检查点出发的首次基础更新，不回退到上一个检查点。
+% 原生 GN 信赖域 / L-BFGS-B 线搜索仍属于基础更新 T。
 
 % D. 方法选择
 settings.method_mode = 'grid';         % 'grid' 自动组合；'custom' 手写完整方法名
@@ -78,7 +81,7 @@ settings.source_class_dir = '';        % 默认生成新数据；仅可填参数
 settings.tensorlab_root = '';          % 留空：复用当前路径或查找仓库中的 Tensorlab
 settings.lbfgsb_root = '';             % 留空：复用已编译 hook 对应的安装/build 记录
 % 若切换 L-BFGS-B 源码安装，需要先用 r4a_build_lbfgsb(新路径) 重建 hook。
-settings.run_checks = false;           % true：正式运行前做所选引擎的小型正确性检查
+settings.run_checks = false;           % true：所选引擎的小型检查；启用窗口时也检查原生窗口分支
 % 本入口复用现有 MEX，不自动重新编译。首次安装请先完成原来的 prepare/check。
 %% ======================== 用户配置区结束 ========================
 
@@ -114,6 +117,10 @@ if any(strcmp(action,{'resume','analyze'}))
         u_solver_paths(settings,selected_bases,experiment_root);
         if settings.run_checks
             checks = r4a_check(selected_bases); assert(checks.passed);
+            if cfg.halpern_safeguard
+                checks.periodic_window = r4a_check_window(selected_bases);
+                assert(checks.periodic_window.passed);
+            end
         end
         outdir = r4a_run_class1(cfg);
     end
@@ -142,6 +149,10 @@ selected_bases = u_bases(cfgs{1}.methods);
 u_solver_paths(settings,selected_bases,experiment_root);
 if settings.run_checks
     checks = r4a_check(selected_bases); assert(checks.passed);
+    if cfgs{1}.halpern_safeguard
+        checks.periodic_window = r4a_check_window(selected_bases);
+        assert(checks.periodic_window.passed);
+    end
 end
 % Existing dependency checks verify only the selected engines; no MEX build.
 r4a_dependencies(cfgs{1}.methods,true);
@@ -172,6 +183,9 @@ assert(double(s.seed)+100000+1000*double(s.datasets)+double(s.starts)+50000000<=
 validateattributes(s.xi,{'numeric'},{'real','finite','scalar','nonnegative'},mfilename,'xi');
 validateattributes(s.max_time,{'numeric'},{'real','finite','scalar','positive'},mfilename,'max_time');
 validateattributes(s.kkt_tolerance,{'numeric'},{'real','finite','scalar','positive'},mfilename,'kkt_tolerance');
+s.halpern_safeguard=u_flag(s.halpern_safeguard,'halpern_safeguard');
+validateattributes(s.check_interval,{'numeric'}, ...
+    {'real','finite','scalar','integer','positive','<=',double(intmax('int32'))},mfilename,'check_interval');
 validateattributes(s.gap_fraction,{'numeric'},{'real','finite','scalar','>',0,'<',1},mfilename,'gap_fraction');
 validateattributes(s.recovery_threshold,{'numeric'},{'real','finite','scalar','positive'},mfilename,'recovery_threshold');
 validateattributes(s.noise_levels,{'numeric'},{'real','finite','vector','numel',2,'>=',0,'<',100},mfilename,'noise_levels');
@@ -245,7 +259,9 @@ for k=1:numel(values)
     end
     cfg.cases.name = [label,'_',case_tag];
     cfg.experiment = 'whole_variable_halpern_manual_v1';
-    cfg.suite = cfg.cases.name;
+    protocol='unchecked';
+    if s.halpern_safeguard, protocol=sprintf('window_q%d',s.check_interval); end
+    cfg.suite = [cfg.cases.name,'_',protocol];
     cfg.datasets = double(s.datasets); cfg.starts = double(s.starts); cfg.seed = double(s.seed);
     cfg.xi = double(s.xi); cfg.normalize_data = normalize;
     cfg.max_iters = s.max_iters; cfg.max_time = double(s.max_time);
@@ -259,7 +275,8 @@ for k=1:numel(values)
     end
     cfg.methods = methods;
     cfg.source_class_dir = source_dir;
-    cfg.acceptance = 'always'; cfg.halpern_safeguard = false;
+    cfg.halpern_safeguard = s.halpern_safeguard;
+    cfg.check_interval = double(s.check_interval);
     cfg.trace = true; cfg.store_trace_factors = false; cfg.resume = true;
     cfg = r4a_options(cfg);
     if isempty(explicit_output)
@@ -350,8 +367,13 @@ fprintf('Observation noise=[%g %g] (%s); ridge xi=%g; normalize=%d; seed=%d.\n',
     cfg.cases.noise_levels,cfg.cases.noise_distribution,cfg.xi,cfg.normalize_data,cfg.seed);
 fprintf('%d instances x %d shared starts x %d methods = %d solver runs.\n', ...
     cfg.datasets,cfg.starts,numel(cfg.methods),cfg.datasets*cfg.starts*numel(cfg.methods));
-fprintf('Per run: max_iters=%d; max_time=%g s; KKT=%g at every actual point; check=0.\n', ...
+fprintf('Per run: max_iters=%d; max_time=%g s; KKT=%g at every actual point.\n', ...
     cfg.max_iters,cfg.max_time,cfg.stop_tolerance);
+if cfg.halpern_safeguard
+    fprintf('Halpern acceptance: periodic window q=%d (half-reference-descent test).\n',cfg.check_interval);
+else
+    fprintf('Halpern acceptance: always (unchecked).\n');
+end
 fprintf('One dense observation tensor alone occupies approximately %.3f GiB.\n',prod(cfg.cases.dims)*8/1024^3);
 fprintf('Methods: %s\n',strjoin(cfg.methods,', '));
 fprintf('Output: %s\n',cfg.output_dir);

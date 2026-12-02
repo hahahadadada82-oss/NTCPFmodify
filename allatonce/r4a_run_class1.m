@@ -17,8 +17,6 @@ assert(isscalar(cfg.datasets) && cfg.datasets>=1 && fix(cfg.datasets)==cfg.datas
 assert(isscalar(cfg.starts) && cfg.starts>=1 && fix(cfg.starts)==cfg.starts);
 assert(cfg.stop_tolerance>0 && cfg.kkt_target==cfg.stop_tolerance, ...
     'Use the same positive KKT tolerance for online stopping and profiles.');
-assert(~cfg.halpern_safeguard, ...
-    'This experiment implements the requested unchecked full-variable extension (check=0).');
 assert(~cfg.store_trace_factors, ...
     'Keep scalar traces here; a separate selected-method median study can store factor trajectories.');
 if ~isfield(cfg,'source_class_dir'), cfg.source_class_dir=''; end
@@ -67,6 +65,11 @@ else
 end
 fprintf('Class 1 extension [%d %d %d], rank %d, %s cosine target %.6g.\n', ...
     cfg.cases.dims,cfg.cases.rank,collinearity_mode,cfg.cases.collinearity);
+if cfg.halpern_safeguard
+    fprintf('Halpern acceptance: periodic window q=%d; KKT at every actual iterate.\n',cfg.check_interval);
+else
+    fprintf('Halpern acceptance: always (unchecked); KKT at every actual iterate.\n');
+end
 fprintf('%d paired starts x %d methods = %d runs; cap sum %.2f h.\n', ...
     cfg.datasets*cfg.starts,numel(specs),cfg.datasets*cfg.starts*numel(specs), ...
     cfg.datasets*cfg.starts*numel(specs)*cfg.max_time/3600);

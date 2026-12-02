@@ -4,8 +4,14 @@ function result = r4a_run_gn(problem,U0,opts,spec)
 % trust-region trials are never treated as outer Halpern iterations. The
 % native loop/radius persist; every actual outer point gets a fresh or
 % exactly reused regularized gradient and the common projected-KKT test.
+% Optional periodic checks compare with the FIRST feasible native base from
+% the preceding checkpoint. A rollback restores that point, not native
+% trust-region history; only its vector and objective are cached per window.
 opts=r4a_options(opts);
 assert(strcmp(spec.base_method,'GN'),'R4A:GNMethod','Expected a GN method spec.');
+guarded=spec.is_halpern && opts.halpern_safeguard;
+acceptance_mode='always';
+if guarded, acceptance_mode='periodic_window'; end
 r4_dependencies({'GN'},true);
 x0=r4_validate_start(U0,problem);
 incoming_path=path;
@@ -27,10 +33,15 @@ work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'reconstructions',0,'hessian_vector_products',0, ...
     'preconditioner_applications',0,'iterations',0,'kkt_checks',0, ...
     'gradient_cache_hits',0,'halpern_calls',0,'coefficient_fallbacks',0, ...
-    'acceleration_accepted',0,'acceleration_rejected',0);
+    'acceleration_accepted',0,'acceleration_rejected',0, ...
+    'window_checks',0,'window_rejections',0,'window_reference_reuses',0);
 history=struct('lambda',[],'gamma',[],'native_iteration',[],'coefficient_fallback',false(0,1), ...
     'halpern_accepted',false(0,1),'base_F',[],'candidate_F',[], ...
     'actual_F',[],'base_step_norm',[],'correction_norm',[]);
+window_history=struct('iteration',[],'checkpoint_iteration',[], ...
+    'reference_iteration',[],'checkpoint_F',[],'reference_F',[], ...
+    'candidate_F',[],'threshold_F',[],'actual_F',[], ...
+    'kept_candidate',false(0,1));
 last_x=x0; previous_base=x0; accepted=0; stop_reason='';
 native_output=struct; native_status='not_called';
 eval_x=[]; eval_F=NaN; eval_fit=NaN; eval_residual=[];
@@ -38,6 +49,8 @@ linearization_x=[]; linearization_grams={};
 preconditioner=cell(1,problem.order); shift_max=0;
 [last_F,last_g,aux]=r4_objective(x0,problem);
 last_fit=aux.fit;
+checkpoint_iter=0; checkpoint_F=last_F;
+reference_x=[]; reference_F=NaN; reference_iter=NaN;
 work.objective_evals=1; work.gradient_evals=1;
 work.mttkrp_calls=aux.mttkrp_count; work.reconstructions=aux.reconstructions;
 [initial_stop,stopping]=ntcpf_kkt_test(x0,last_g,opts.stop_tolerance);
@@ -101,18 +114,31 @@ details=struct('engine','Tensorlab nlsb_gndl with whole-variable accepted-step h
     'kkt_policy','Test every actual final outer point after Halpern, including the initial point; never a rejected trust-region trial.', ...
     'time_limit_policy','All native trials, Halpern arithmetic, candidate objectives, gradients, KKT monitoring and trace storage are timed.', ...
     'validation_policy','Untimed final independent metrics do not change timed trace or stopping status.', ...
-    'history',history,'acceptance_mode',opts.acceptance, ...
+    'history',history,'acceptance_mode',acceptance_mode, ...
     'base_F_definition','Objective at the raw native trust-region-accepted base.', ...
-    'halpern_safeguard',false, ...
+    'halpern_safeguard',guarded, ...
     'theory_scope',['Exploratory whole-variable extension. Native trust-region acceptance ', ...
     'applies to the base proposal; it is not asserted for the unchecked Halpern point. ', ...
     'The paper blockwise safeguarded theorem is not automatically transferred.']);
 details.lambda=history.lambda; details.gamma=history.gamma;
+details.window_history=window_history;
+details.num_checks=work.window_checks;
+details.num_rollbacks=work.window_rejections;
+details.check_interval=opts.check_interval;
+details.checkpoint_iters=[0;window_history.iteration(:)];
+details.returned_is_checkpoint=guarded && accepted==checkpoint_iter;
+details.window_policy=['At each complete q-step window, compare the candidate with ', ...
+    'F(checkpoint)+0.5*(F(first feasible native base from checkpoint)-F(checkpoint)). ', ...
+    'A failed test returns that cached base. KKT is tested at every actual point; ', ...
+    'termination inside a window does not force an additional check.'];
+details.window_state_policy=['The native GN loop and trust-region radius are not rewound ', ...
+    'on rollback. Objective, residual and gradient are synchronized to the chosen point; ', ...
+    'Halpern previous-base history is reset to the cached reference after rollback.'];
 details.trace_storage=struct('enabled',opts.store_trace_factors,'overhead_in_runtime',true);
 result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metrics, ...
     'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
     'work',work,'details',details,'stopping',stopping,'method_spec',spec, ...
-    'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',opts.acceptance);
+    'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',acceptance_mode);
 
     function F=objective(U)
         check_time(); U=real_factors(U); x=r4_pack(U);
@@ -150,9 +176,44 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         assert(isequal(old_x,last_x),'R4A:GNHookState', ...
             'GN hook order does not match the persistent outer state.');
         k=accepted+1;
+        check_now=guarded && mod(k,opts.check_interval)==0;
         if ~isequal(base,eval_x), objective(base_U); end
         assert(abs(eval_F-base_F)<=32*eps*max(1,abs(base_F)), ...
             'R4A:GNObjectiveCache','The accepted base objective cache is inconsistent.');
+        if guarded && k==checkpoint_iter+1
+            reference_x=max(0,base); reference_iter=k;
+            if isequal(reference_x,base)
+                reference_F=eval_F;
+                work.window_reference_reuses=work.window_reference_reuses+1;
+            else
+                try
+                    reference_F=objective(r4_unpack(reference_x,problem));
+                catch exception
+                    if strcmp(exception.identifier,'R4A:NonfiniteObjective')
+                        stop_reason='reference_nonfinite';
+                        error('R4A:ControlledStop','The feasible window reference has nonfinite objective.');
+                    end
+                    rethrow(exception);
+                end
+            end
+            % Validate before advancing away from the checkpoint. A failed
+            % reference is never committed as a new actual outer point.
+            try
+                r4a_window_decision(checkpoint_F,reference_F,reference_F);
+            catch exception
+                switch exception.identifier
+                    case 'R4A:ReferenceRoundoff'
+                        stop_reason='reference_roundoff_limit';
+                    case 'R4A:ReferenceIncrease'
+                        stop_reason='reference_increase';
+                    case 'R4A:ReferenceNonfinite'
+                        stop_reason='reference_nonfinite';
+                    otherwise
+                        rethrow(exception);
+                end
+                error('R4A:ControlledStop','The window reference did not certify descent from the checkpoint.');
+            end
+        end
         if spec.is_halpern
             [actual_x,coefficient]=r4a_transform(k,x0,last_x,base,previous_base,spec);
         else
@@ -168,7 +229,37 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         changed=~isequal(actual_x,base);
         actual_U=r4_unpack(actual_x,problem);
         if changed
-            candidate_F=objective(actual_U);
+            if guarded && isequal(actual_x,eval_x)
+                candidate_F=eval_F;
+            else
+                try
+                    candidate_F=objective(actual_U);
+                catch exception
+                    if check_now && strcmp(exception.identifier,'R4A:NonfiniteObjective')
+                        candidate_F=Inf;
+                    else
+                        rethrow(exception);
+                    end
+                end
+            end
+        end
+        keep_candidate=true; threshold_F=NaN;
+        if check_now
+            [keep_candidate,threshold_F]=r4a_window_decision(checkpoint_F,reference_F,candidate_F);
+            work.window_checks=work.window_checks+1;
+            if ~keep_candidate
+                actual_x=reference_x;
+                actual_U=r4_unpack(actual_x,problem);
+                halpern_accepted=false;
+                work.window_rejections=work.window_rejections+1;
+                work.acceleration_rejected=work.acceleration_rejected+1;
+            end
+        end
+        changed=~isequal(actual_x,base);
+        % eval_residual is only a one-point cache. In particular, a rejected
+        % candidate's residual must never be used for the reference gradient.
+        if ~isequal(actual_x,eval_x)
+            objective(actual_U);
         end
         if halpern_accepted, work.acceleration_accepted=work.acceleration_accepted+1; end
         if isequal(actual_x,last_x)
@@ -188,7 +279,24 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         history.actual_F(end+1,1)=eval_F;
         history.base_step_norm(end+1,1)=norm(base-last_x);
         history.correction_norm(end+1,1)=norm(actual_x-base);
-        previous_base=max(0,base); last_x=actual_x; last_F=eval_F;
+        if check_now
+            window_history.iteration(end+1,1)=k;
+            window_history.checkpoint_iteration(end+1,1)=checkpoint_iter;
+            window_history.reference_iteration(end+1,1)=reference_iter;
+            window_history.checkpoint_F(end+1,1)=checkpoint_F;
+            window_history.reference_F(end+1,1)=reference_F;
+            window_history.candidate_F(end+1,1)=candidate_F;
+            window_history.threshold_F(end+1,1)=threshold_F;
+            window_history.actual_F(end+1,1)=eval_F;
+            window_history.kept_candidate(end+1,1)=keep_candidate;
+            checkpoint_iter=k; checkpoint_F=eval_F;
+        end
+        if check_now && ~keep_candidate
+            previous_base=reference_x;
+        else
+            previous_base=max(0,base);
+        end
+        last_x=actual_x; last_F=eval_F;
         last_fit=eval_fit; last_g=g; stopping=next_stopping;
         accepted=accepted+1; actual_F=last_F;
         if opts.trace, append_trace(); end

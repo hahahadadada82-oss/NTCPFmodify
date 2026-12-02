@@ -1,18 +1,43 @@
 function opts = r4a_options(opts)
 %R4A_OPTIONS Shared budgets for the whole-variable exploratory extension.
-% No objective acceptance test is added: all finite Halpern candidates are
-% adopted. The common regularized KKT test is still made at every actual
-% iterate. Native globalization constructs T before this outer transform.
+% halpern_safeguard enables periodic checkpoint acceptance. The common
+% regularized KKT test is made at EVERY actual iterate in either mode.
+% Native globalization constructs T before this outer transform.
 if nargin==0, opts=struct; end
 opts=r4_options(opts);
-if ~isfield(opts,'acceptance'), opts.acceptance='always'; end
-if ~strcmpi(opts.acceptance,'always')
-    error('R4A:Acceptance','This extension implements acceptance=always (check=0) only.');
+mode='always';
+if isfield(opts,'acceptance')
+    value=opts.acceptance;
+    if ~((ischar(value) && isrow(value)) || (isstring(value) && isscalar(value)))
+        error('R4A:Acceptance','acceptance must be always or periodic_window.');
+    end
+    mode=lower(char(value));
+    if ~any(strcmp(mode,{'always','periodic_window'}))
+        error('R4A:Acceptance','acceptance must be always or periodic_window.');
+    end
 end
-if isfield(opts,'halpern_safeguard') && opts.halpern_safeguard
-    error('R4A:Acceptance','This experiment uses check=0. The blockwise checkpoint theorem is not transferred to this extension.');
+if isfield(opts,'halpern_safeguard')
+    value=opts.halpern_safeguard;
+    if ~(isscalar(value) && (islogical(value) || ...
+            (isnumeric(value) && isreal(value) && any(value==[0,1]))))
+        error('R4A:WindowOptions','halpern_safeguard must be scalar true or false.');
+    end
+    % This public switch is authoritative, including when a caller edits a
+    % previously normalized configuration that already has acceptance set.
+    enabled=logical(value);
+else
+    enabled=strcmp(mode,'periodic_window');
 end
-opts.acceptance='always'; opts.halpern_safeguard=false;
+if ~isfield(opts,'check_interval'), opts.check_interval=5; end
+q=opts.check_interval;
+if ~(isnumeric(q) && isreal(q) && isscalar(q) && isfinite(q) && ...
+        q>=1 && q==floor(q) && q<=double(intmax('int32')))
+    error('R4A:WindowOptions','check_interval must be a positive integer; use halpern_safeguard=false to disable checks.');
+end
+opts.check_interval=double(q);
+opts.halpern_safeguard=enabled;
+opts.acceptance='always';
+if enabled, opts.acceptance='periodic_window'; end
 % The complete trace is required for paired time-to-target analysis.
 opts.trace=true;
 end

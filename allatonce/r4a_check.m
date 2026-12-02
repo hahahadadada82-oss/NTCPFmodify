@@ -9,6 +9,7 @@ r4a_setup();
 ids=r4a_method_ids(base_methods);
 report=struct;
 report.core=r4a_check_core();
+report.window=r4a_check_window();
 report.dependencies=r4a_dependencies(ids,true);
 if any(strcmp(base_methods,'GN'))
     report.gn_hook=r4a_check_gn_hook();

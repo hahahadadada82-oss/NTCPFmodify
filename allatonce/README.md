@@ -9,7 +9,97 @@ This isolated experiment treats **one accepted update of all CP factors jointly*
 
 There are **38 configurations**: for each engine, one unaccelerated control plus 18 distinct Halpern variants. HA, HFA and HFB each have N/E/R and BF/AF. **HC is excluded from this experiment.** The N letter is explicit in all display names.
 
-The implementation uses a fixed initial anchor and the existing coefficient function on the stacked full variable. The default acceptance policy is `check=0`: every finite Halpern candidate is adopted. KKT termination is still checked at every actual accepted full-variable point. This is an exploratory algorithm extension; the blockwise checkpoint convergence theorem is not automatically a theorem for these unchecked, stateful algorithms.
+The implementation uses a fixed initial anchor and the existing coefficient function on the stacked full variable. The default acceptance policy is `check=0`: every finite Halpern candidate is adopted. Optional periodic window checks are described below. **KKT termination is checked at every actual accepted full-variable point in both modes.** This is an exploratory algorithm extension; the blockwise checkpoint convergence theorem does not automatically cover these stateful whole-variable algorithms.
+
+## Enable sliding-window acceptance in the unified launcher
+
+After restoring the environment with `requirements`, edit the configuration
+section of the root `run_experiment.m`:
+
+```matlab
+settings.action = 'new';
+settings.halpern_safeguard = true;
+settings.check_interval = 5;       % q: check at iterations 5, 10, 15, ...
+```
+
+Then run `run_experiment`. These options apply to the selected Halpern
+variants; the unaccelerated GN/L-BFGS-B controls remain unchanged. Setting
+`check_interval=1` checks each outer candidate. Setting
+`halpern_safeguard=false` restores unchecked acceptance; do not use `q=0`.
+The launcher adds `window_q5` (or `unchecked`) to the output directory name.
+Use a new output directory when changing this policy or updating source.
+`action='resume'` keeps the saved policy, rather than replacing it with the
+new editable settings.
+
+For direct configuration calls, use the same fields on `cfg`:
+
+```matlab
+cfg = r4a_class1_config('pilot');
+cfg.halpern_safeguard = true;
+cfg.check_interval = 5;
+cfg.output_dir = '';              % let the runner create a new directory
+outdir = r4a_run_class1(cfg);
+```
+
+Before the first checked experiment, the small native validation is:
+
+```matlab
+window_checks = r4a_check_window(true); % both GN and L-BFGS-B
+assert(window_checks.passed);
+```
+
+`r4a_check_window()` runs only the decision/options checks, with no external
+solver. Passing `{'GN'}` or `{'L-BFGS-B'}` selects one native engine. This
+MATLAB-only update does not change the native C/GN hooks, so an existing
+valid MEX build can be reused.
+Alternatively, set `settings.run_checks=true` in the unified launcher; when
+the safeguard is enabled, it also runs the native window checks for the
+selected engines before starting the experiment.
+
+### Precise window rule
+
+This uses the paper implementation's **periodic checkpoint** rule, not a
+maximum-over-the-last-q objective test. Let `Z` be the previous accepted
+checkpoint, `B` the first feasible native base update from `Z`, and `C` the
+Halpern candidate at the end of the q-step window. With the regularized
+objective `F_xi`, require `F_xi(B) <= F_xi(Z)` and keep `C` exactly when
+
+```text
+F_xi(C) <= F_xi(Z) + 0.5 * (F_xi(B) - F_xi(Z)).
+```
+
+Otherwise use `B`. The selected point becomes the next checkpoint. `B` is
+cached when the window starts, reusing the first native proposal already
+computed; there is no additional q-step reference solve. Feasible native
+reference objective values are reused. L-BFGS-B also caches its reference
+gradient; GN restores the reference residual before computing its gradient
+on rollback, avoiding a second full residual stored for the whole window.
+
+KKT is evaluated **after selecting the actual point, every outer iteration**.
+Stopping by KKT, time or the iteration limit inside a partial window does
+not add a forced check or return an old checkpoint. The common KKT test
+still requires gradients every iteration; this policy does not claim to
+evaluate objectives or gradients only once per q steps. Quality plots
+continue to use the unregularized data-fit objective.
+
+The fixed initial Halpern anchor is unchanged. On rejection, the Halpern
+previous-base history is reset to `B`; native L-BFGS-B memory and the GN
+trust-region state are **not rewound**. This stateful choice must be treated
+as an experimental extension rather than a direct application of the
+blockwise convergence theorem. A numerically increasing reference is
+reported as `reference_roundoff_limit` or `reference_increase`; a nonfinite
+reference is reported as `reference_nonfinite`. These are not KKT success.
+
+`quality_by_run.csv` records `halpern_safeguard`, `acceptance_mode`,
+`check_interval`, `window_checks`, `window_rejections` and
+`window_reference_reuses`. The saved `result.details.window_history` lists
+the checkpoint/reference/candidate/actual objective values and threshold
+for each completed check. It stores scalars, not factor or tensor histories.
+
+For the original AHALS/blockwise tau experiment, its existing parameters are
+`mainopts.halpern_safeguard=true` and `mainopts.check_interval=5` in
+`revision/round2/rr2_stage1_tau.m`; its reference remains one original BCD
+sweep. This whole-variable update does not change that inner solver.
 
 ## 1. Set paths and prepare the separate continuous engines
 
