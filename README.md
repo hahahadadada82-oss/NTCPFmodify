@@ -4,6 +4,11 @@ MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, 
 
 ## 当前统一入口：只编辑 run_experiments.m
 
+新的六类论文流程见 [完整实验顺序与调用](EXPERIMENT_SEQUENCE_zh.md)：
+`screen` → 手动选变体 → `safeguard` → `main` → `inner` → `rank25`；
+`median` 独立绘图。无噪声输出原目标值分布；有噪声另外输出因子恢复分布。
+保护阶段自动输出真实检查/拒绝率和耗时统计，派生阶段复用实际输入和兼容结果。
+
 在仓库根目录打开 [run_experiments.m](run_experiments.m)，修改顶部配置后直接运行。
 它自动调用 [requirements.m](requirements.m) 恢复所选方法的环境，Windows 编译器默认路径
 为 `D:\mingw81`；已验证可用的 MEX 会复用。依赖路径也在同一配置区填写。
@@ -13,8 +18,9 @@ run('run_experiments.m');
 ```
 
 统一入口支持原 AHALS/HER、全变量 GN/L-BFGS-B，以及三个基础算法各自的
-HA/HFA/HFB × N/E/R × BF/AF。默认 58 个配置；加入 HC 时各基础算法只增加一个
-代表，共 61 个。原 23 配置及仅 GN/L-BFGS-B 的 38 配置也可在同一文件中选择。
+HA/HFA/HFB × N/E/R × BF/AF。manual 默认只加速 AHALS，共22个配置；
+论文 screen 加入一个HC代表，共23个。仍可手动选择三个基础算法均加速（58个）或
+仅 GN/L-BFGS-B 加速（38个）；不为HC重复计算等价配置。
 AHALS 的 ridge 列更新保持不变；内层范数比例由 `settings.inner_tolerance` 配置，默认 `0.1`。
 例如设置 `settings.inner_tolerance=0.01`，内核就按范数比例 `0.01` 判断，平方量阈值为 `1e-4`。
 

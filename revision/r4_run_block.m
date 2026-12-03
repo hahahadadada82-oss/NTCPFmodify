@@ -44,6 +44,11 @@ result.acceptance_mode=acceptance_mode;
 result.inner_solver='ridge_ahals_norm_update_v1';
 result.inner_stopping_rule='ahals_norm_update_ratio_v1';
 result.inner_tolerance=out.inner_tolerance;
+result.budget_endpoint=out.budget_endpoint;
+if isfinite(result.budget_endpoint.time)
+    result.budget_endpoint.time=result.budget_endpoint.time+core_offset;
+end
+out=rmfield(out,'budget_endpoint'); % retain one copy, outside duplicate details
 result.trace.t=core_offset+[out.t0,reshape(out.t,1,[])];
 result.trace.F=[out.initial_F,reshape(out.fregu,1,[])];
 result.trace.fit=[out.f0,reshape(out.f,1,[])];
@@ -88,6 +93,9 @@ out.requested_max_time=opts.max_time; out.core_time_budget=opt.timemax;
 out.stop_tolerance=opts.stop_tolerance; out.stopping_rule='projected_kkt_relative_v1';
 result.stopping=out.stopping; result.details=out;
 result.runtime=toc(run_clock); result.trace.t(end)=result.runtime;
+result.budget_endpoint=ntcpf_budget_endpoint(result.budget_endpoint,result.factors, ...
+    result.trace.t(end),out.returned_iteration,numel(result.trace.t), ...
+    out.final_f,out.final_F,out.final_kkt,opts.max_time);
 result.diagnostic_trace=result.trace;
 validation_clock=tic; result.metrics=r4_metrics(result.factors,problem);
 result.validation_time=toc(validation_clock);

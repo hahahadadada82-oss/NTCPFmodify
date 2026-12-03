@@ -1,5 +1,10 @@
 # 统一实验执行说明
 
+六类论文实验、保护回退统计、内层灵敏性和R25补充的最新分阶段调用，见
+[EXPERIMENT_SEQUENCE_zh.md](EXPERIMENT_SEQUENCE_zh.md)。本文件其余部分说明
+`settings.study_stage='manual'` 时的原有自由配置入口；分阶段入口仍只修改同一个
+`run_experiments.m`，不自动替作者选择方法。
+
 **以后主要修改和运行仓库根目录的 `run_experiments.m`，文件名末尾有 s。** 原来的 `run_experiment.m` 只是兼容入口，会转到同一个文件，不再维护另一套参数。
 
 这一个入口可以选择 AHALS、HER、GN、L-BFGS-B，以及以 AHALS、GN、L-BFGS-B 为基础的 Halpern 配置。先进行配对实验和 \(\tau\)-plot 分析，再由你手动指定方法画 median 曲线。

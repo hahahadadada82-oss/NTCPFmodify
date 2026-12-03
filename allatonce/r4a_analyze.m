@@ -4,6 +4,7 @@ function report = r4a_analyze(outdir)
 % Raw data fit is unregularized; KKT and solver acceptance use F_xi.
 r4a_setup();
 M=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=M.cfg;
+primary_only=isfield(cfg,'primary_outputs_only') && logical(cfg.primary_outputs_only);
 window_enabled=isfield(cfg,'halpern_safeguard') && cfg.halpern_safeguard;
 configured_reference='native'; % Historical manifests had only native references.
 if isfield(cfg,'window_reference'), configured_reference=cfg.window_reference; end
@@ -12,6 +13,7 @@ files=dir(fullfile(outdir,'runs','*.mat'));
 files=files(~contains({files.name},'.partial.'));
 assert(~isempty(files),'No completed solver files in %s.',outdir);
 rows=repmat(row_template(),numel(files),1);
+guard_rows=repmat(r4a_safeguard_row(),numel(files),1);
 runs=cell(numel(files),1);
 fprintf('[paired analysis] Reading %d compact result files.\n',numel(files));
 clock=tic;
@@ -88,8 +90,30 @@ for k=1:numel(files)
     row.kkt_terminal=r.metrics.kkt_rel;
     row.relative_residual_terminal=r.metrics.relerr;
     row.terminal_finite=r.metrics.finite; row.terminal_feasible=r.metrics.nonnegative;
-    row.factor_direction_error=r.factor_recovery.direction_error;
-    row.factor_weight_error=r.factor_recovery.weight_error;
+    % A terminal factor vector may lie beyond the wall-clock budget. Only
+    % explicitly aligned in-budget factor diagnostics enter quality plots.
+    if isfield(r,'factor_recovery_endpoint')
+        row.factor_recovery_endpoint=char(r.factor_recovery_endpoint);
+    else
+        row.factor_recovery_endpoint='legacy_terminal_unverified';
+    end
+    if strcmp(row.factor_recovery_endpoint,'last_in_budget') && ...
+            isfield(r,'budget_endpoint') && r.budget_endpoint.valid && ...
+            isfield(r,'factor_recovery')
+        endpoint=r.budget_endpoint;
+        assert(~isempty(last) && endpoint.trace_index==last && ...
+            isequaln(endpoint.time,t(last)) && ...
+            isequaln(endpoint.iteration,r.trace.iter(last)) && ...
+            isequaln([endpoint.fit,endpoint.F,endpoint.kkt_rel], ...
+                [fit(last),r.trace.F(last),values(last)]), ...
+            'R4A:QualityEndpoint','Factor recovery and scalar quality refer to different endpoints.');
+        row.factor_direction_error=r.factor_recovery.direction_error;
+        row.factor_weight_error=r.factor_recovery.weight_error;
+        row.factor_recovery_available=true;
+        if isfield(r.factor_recovery,'no_zero_columns')
+            row.factor_no_zero_columns=logical(r.factor_recovery.no_zero_columns);
+        end
+    end
     row.objective_evaluations=number(r,'work','function_evaluations');
     row.gradient_evaluations=number(r,'work','gradient_evaluations');
     row.mttkrp=number(r,'work','mttkrp');
@@ -110,6 +134,7 @@ for k=1:numel(files)
         row.native_exit_reason=r.details.native_exit_reason;
     end
     rows(k)=row;
+    guard_rows(k)=r4a_safeguard_row(r,cfg.max_time,cfg.kkt_target);
     runs{k}=struct('problem_id',r.problem_id,'method',spec.id,'trace', ...
         struct('t',t,'iter',r.trace.iter(:),'fit',fit,'kkt_rel',values, ...
         'is_accepted',r.trace.is_accepted(:)));
@@ -120,6 +145,7 @@ for k=1:numel(files)
 end
 quality=struct2table(rows);
 writetable(quality,fullfile(outdir,'quality_by_run.csv'));
+guard_report=r4a_safeguard_report(outdir,guard_rows);
 ids=unique(quality.problem);
 complete=false(size(ids));
 for p=1:numel(ids)
@@ -137,7 +163,7 @@ if sum(complete)<coverage.expected_pairs
 end
 ids=ids(complete);
 if isempty(ids)
-    report=struct('quality',quality,'coverage',coverage);
+    report=struct('quality',quality,'coverage',coverage,'safeguard',guard_report);
     fprintf('No complete paired group yet; raw quality_by_run.csv was saved.\n');
     return;
 end
@@ -189,11 +215,19 @@ if ~strcmp(collinearity_mode,'not_applicable')
 end
 tensor_label=case_label;
 case_label=acceptance_label(tensor_label,methods,window_enabled,cfg.check_interval,configured_reference);
+% Requested primary quality figures: raw unregularized objective for every
+% case; aligned factor-recovery distributions only when noise is present.
+endpoint_report=r4a_endpoint_distributions(quality,methods,outdir,case_label, ...
+    any(cfg.cases.noise_levels>0));
 % The screening profiles use the fastest of ALL selected methods as the
 % denominator. Family profiles below answer a different, within-family question.
 export_profile(outdir,'all_methods_kkt_profile',ids,methods,kkt_times, ...
     sprintf('All methods: %s; KKT <= %.0e; %d pairs',case_label,cfg.kkt_target,n), ...
     'Fraction reaching the common regularized KKT tolerance');
+if ~primary_only
+% Legacy manual analysis keeps its auxiliary figures. The ordered study
+% produces only the requested KKT time profile and raw/noisy-factor quality
+% figures, without adding further mandatory evaluation metrics.
 export_profile(outdir,'all_methods_objective_gap_profile',ids,methods,gap_times, ...
     sprintf('All methods: %s; gap fraction %.0e; %d pairs',case_label,cfg.gap_fraction,n), ...
     'Fraction reaching the best-observed data-fit gap target');
@@ -225,17 +259,19 @@ if sum(controls)>1
         'Fraction reaching the best-observed data-fit gap target');
     plot_quality(quality,methods(controls),'Baseline',outdir,'baseline',tensor_label);
 end
+end
 policy=struct('target','First online actual accepted-point hit within the shared time budget.', ...
     'acceptance','Optional periodic half-reference-descent test uses F_xi; KKT is checked at every actual point in both modes.', ...
     'reference','Guarded AHALS uses its original exact-column scan. Guarded GN/L-BFGS-B uses certified_pg; old native-only manifests retain historical semantics.', ...
     'recovery','For certified guarded GN/L-BFGS-B only, native failure can complete a window early and switch permanently to PG checkpoints; recovery time/work is included and reported separately.', ...
     'profile_denominator','all_methods profiles compare against the fastest selected method in each paired start; family and baseline profiles use only their displayed methods.', ...
     'gap_reference','Best unregularized fit observed across all configured methods in this paired start; not a certified optimum.', ...
-    'final_quality','Last recorded accepted point within the budget; terminal offline diagnostics are separately named.', ...
+    'final_quality','Raw unregularized objective at the last accepted point within budget; noisy-case factor recovery uses the same saved point. Legacy terminal factor errors without endpoint provenance are unavailable.', ...
     'speedup','Base time / accelerated time, summarized only when both hit KKT; separate success/failure counts use all paired starts.', ...
     'selection','No variant is selected automatically; no new median experiment is run.');
+policy.primary_outputs_only=primary_only;
 report=struct('quality',quality,'paired',paired,'summary',aggregate, ...
-    'coverage',coverage,'policy',policy);
+    'coverage',coverage,'policy',policy,'endpoints',endpoint_report,'safeguard',guard_report);
 save(fullfile(outdir,'allatonce_analysis.mat'),'report','gap_reference','-v7');
 fprintf('Saved all-method/family profiles, endpoint distributions, and paired_acceleration_summary.csv.\n');
 end
@@ -275,6 +311,8 @@ row=struct('problem','','dataset',NaN,'start',NaN,'method','','base_method','', 
     'F_xi_terminal',NaN,'kkt_terminal',NaN,'relative_residual_terminal',NaN, ...
     'terminal_finite',false,'terminal_feasible',false, ...
     'factor_direction_error',NaN,'factor_weight_error',NaN, ...
+    'factor_recovery_available',false,'factor_no_zero_columns',false, ...
+    'factor_recovery_endpoint','', ...
     'objective_evaluations',NaN,'gradient_evaluations',NaN,'mttkrp',NaN, ...
     'halpern_calls',NaN,'coefficient_fallbacks',NaN, ...
     'window_checks',NaN,'window_rejections',NaN,'window_reference_reuses',NaN, ...
@@ -342,6 +380,8 @@ for k=1:numel(methods)
     qf=quantiles(selected.f_data_last_within_budget);
     qk=quantiles(selected.kkt_last_within_budget);
     qt=quantiles(selected.time_to_kkt(selected.kkt_success));
+    qu=quantiles(selected.factor_direction_error);
+    qw=quantiles(selected.factor_weight_error);
     row=struct('method',methods{k},'pairs',height(selected), ...
         'kkt_success_count',sum(selected.kkt_success), ...
         'kkt_success_fraction',mean(selected.kkt_success), ...
@@ -350,6 +390,12 @@ for k=1:numel(methods)
         'time_to_kkt_success_q25',qt(1),'time_to_kkt_success_median',qt(2), ...
         'time_to_kkt_success_q75',qt(3), ...
         'f_data_last_q25',qf(1),'f_data_last_median',qf(2),'f_data_last_q75',qf(3), ...
+        'finite_f_data_count',sum(isfinite(selected.f_data_last_within_budget)), ...
+        'factor_recovery_available_count',sum(selected.factor_recovery_available), ...
+        'finite_factor_direction_count',sum(isfinite(selected.factor_direction_error)), ...
+        'factor_direction_q25',qu(1),'factor_direction_median',qu(2),'factor_direction_q75',qu(3), ...
+        'finite_factor_weight_count',sum(isfinite(selected.factor_weight_error)), ...
+        'factor_weight_q25',qw(1),'factor_weight_median',qw(2),'factor_weight_q75',qw(3), ...
         'kkt_last_q25',qk(1),'kkt_last_median',qk(2),'kkt_last_q75',qk(3));
     if isempty(rows), rows=row; else, rows(end+1,1)=row; end %#ok<AGROW>
 end

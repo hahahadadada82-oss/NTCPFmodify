@@ -30,6 +30,7 @@ checkpoint_first_cache=first_cache;
 verified=X; verified_F=F0; verified_f=f0; verified_iteration=0;
 verified_stopping=stopping;
 q=settings.check_interval; t0=toc(clock_start);
+budget_endpoint=ntcpf_budget_endpoint([],X,t0,0,1,f0,F0,initial_kkt,timemax);
 check_record=zeros(1,0); checkpoint_iters=zeros(1,0);
 checkpoint_f=zeros(1,0); checkpoint_fit=zeros(1,0); checkpoint_t=zeros(1,0);
 candidate_f=zeros(1,0); reference_f=zeros(1,0);
@@ -212,6 +213,8 @@ for i=1:itermax
     objective_iters(end+1)=i; f_trace(end+1)=current_f; F_trace(end+1)=current_F;
     kkt_trace(end+1)=stopping.relative_residual;
     t_trace(end+1)=toc(clock_start); trace_is_checkpoint(end+1)=guarded_checkpoint;
+    budget_endpoint=ntcpf_budget_endpoint(budget_endpoint,X,t_trace(end),i, ...
+        numel(t_trace)+1,current_f,current_F,stopping.relative_residual,timemax);
     if isStore
         Ustore(:,:,i)=X{1}; Vstore(:,:,i)=X{2}; Wstore(:,:,i)=X{3};
     end
@@ -229,7 +232,16 @@ stopping=verified_stopping; returned_iteration=verified_iteration;
 retain=objective_iters<=returned_iteration;
 objective_iters=objective_iters(retain); f_trace=f_trace(retain); F_trace=F_trace(retain);
 kkt_trace=kkt_trace(retain); t_trace=t_trace(retain); trace_is_checkpoint=trace_is_checkpoint(retain);
+% A failed reference may return an earlier checkpoint and remove subsequent
+% records. Keep the quality endpoint on that same retained actual trajectory.
+if isfinite(budget_endpoint.iteration) && budget_endpoint.iteration>returned_iteration
+    endpoint_iters=[0,objective_iters]; endpoint_times=[t0,t_trace];
+    endpoint_index=find(endpoint_iters==returned_iteration,1,'last');
+    budget_endpoint=ntcpf_budget_endpoint([],X,endpoint_times(endpoint_index), ...
+        returned_iteration,endpoint_index,final_f,final_F,stopping.relative_residual,timemax);
+end
 U_oldproj=X{1}; V_oldproj=X{2}; W_oldproj=X{3};
+out.budget_endpoint=budget_endpoint;
 out.f=f_trace; out.fregu=F_trace; out.t=t_trace; out.kkt_rel=kkt_trace;
 out.objective_iters=objective_iters; out.objective_is_checkpoint=trace_is_checkpoint;
 out.f0=f0; out.initial_F=F0; out.initial_kkt=initial_kkt; out.t0=t0;

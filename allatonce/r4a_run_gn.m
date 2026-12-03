@@ -51,6 +51,7 @@ timer=tic;
 trace=struct('t',[],'F',[],'fit',[],'kkt_rel',[],'iter',[], ...
     'is_accepted',false(0,1),'is_checkpoint',false(0,1));
 trace.event_type=cell(0,1);
+budget_endpoint=ntcpf_budget_endpoint();
 if opts.store_trace_factors, trace.x=zeros(numel(x0),0); end
 work=struct('objective_evals',0,'gradient_evals',0,'mttkrp_calls',0, ...
     'reconstructions',0,'hessian_vector_products',0, ...
@@ -179,7 +180,12 @@ if guarded && strcmp(window_reference,'certified_pg') && ~stopping.satisfied && 
         end
     end
 end
+preterminal_endpoint=budget_endpoint;
 append_trace(); runtime=toc(timer); trace.t(end)=runtime;
+% The final duplicate gets its final timestamp. If that crosses the budget,
+% retain the preceding online state rather than a late terminal factor tuple.
+budget_endpoint=ntcpf_budget_endpoint(preterminal_endpoint,r4_unpack(last_x,problem), ...
+    runtime,accepted,numel(trace.t),last_fit,last_F,stopping.relative_residual,opts.max_time);
 factors=r4_unpack(last_x,problem);
 validation_clock=tic; metrics=r4_metrics(factors,problem); validation_time=toc(validation_clock);
 work.iterations=accepted;
@@ -250,6 +256,7 @@ if guarded && strcmp(window_reference,'certified_pg')
 end
 details.trace_storage=struct('enabled',opts.store_trace_factors,'overhead_in_runtime',true);
 result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metrics, ...
+    'budget_endpoint',budget_endpoint, ...
     'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
     'work',work,'details',details,'stopping',stopping,'method_spec',spec, ...
     'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',acceptance_mode, ...
@@ -667,5 +674,8 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         trace.is_checkpoint(end+1,1)=guarded && accepted==checkpoint_iter;
         trace.event_type{end+1,1}=current_event;
         if opts.store_trace_factors, trace.x(:,end+1)=last_x; end
+        budget_endpoint=ntcpf_budget_endpoint(budget_endpoint,r4_unpack(last_x,problem), ...
+            trace.t(end),accepted,numel(trace.t),last_fit,last_F, ...
+            stopping.relative_residual,opts.max_time);
     end
 end

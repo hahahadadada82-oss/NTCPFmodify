@@ -20,6 +20,12 @@ assert(cfg.stop_tolerance>0 && cfg.kkt_target==cfg.stop_tolerance, ...
 assert(~cfg.store_trace_factors, ...
     'Keep scalar traces here; a separate selected-method median study can store factor trajectories.');
 if ~isfield(cfg,'source_class_dir'), cfg.source_class_dir=''; end
+if ~isfield(cfg,'share_source_instances'), cfg.share_source_instances=false; end
+assert(isscalar(cfg.share_source_instances) && ...
+    (islogical(cfg.share_source_instances) || ...
+    (isnumeric(cfg.share_source_instances) && isreal(cfg.share_source_instances) && ...
+    any(cfg.share_source_instances==[0,1]))), ...
+    'R4A:InstanceStorage','share_source_instances must be scalar true or false.');
 if ischar(cfg.methods) || isstring(cfg.methods), cfg.methods=cellstr(cfg.methods); end
 specs=repmat(r4a_method_spec(cfg.methods{1}),1,numel(cfg.methods));
 for k=1:numel(specs), specs(k)=r4a_method_spec(cfg.methods{k}); end
@@ -89,7 +95,7 @@ for d=1:cfg.datasets
     data_seed=cfg.seed+100000*spec.id+1000*d;
     instancefile=fullfile(outdir,'instances',sprintf('c%02d_d%03d.mat',spec.id,d));
     if exist(instancefile,'file')
-        data=load(instancefile,'Y','Utrue','generation');
+        data=r4a_load_instance(instancefile);
         Y=data.Y; Utrue=data.Utrue; generation=data.generation;
     elseif isempty(cfg.source_class_dir)
         [Y,Utrue,generation]=r4_generate_case(spec,data_seed,cfg.normalize_data);
@@ -98,12 +104,16 @@ for d=1:cfg.datasets
     else
         imported=fullfile(cfg.source_class_dir,'instances',sprintf('c%02d_d%03d.mat',spec.id,d));
         assert(exist(imported,'file')==2,'Missing original instance: %s.',imported);
-        data=load(imported,'Y','Utrue','generation');
+        data=r4a_load_instance(imported);
         assert(all(isfield(data,{'Y','Utrue','generation'})),'Original instance lacks Y/Utrue/generation.');
         Y=data.Y; Utrue=data.Utrue; generation=data.generation;
         validate_imported_cosines(Utrue,spec);
         provenance=struct('mode','imported','file',imported,'sha256',rr2_file_sha256(imported));
-        save(instancefile,'Y','Utrue','generation','provenance','-v7');
+        if cfg.share_source_instances
+            r4a_save_instance_reference(instancefile,imported,generation,provenance);
+        else
+            save(instancefile,'Y','Utrue','generation','provenance','-v7');
+        end
     end
     assert(isequal(size(Y),spec.dims),'Original tensor dimensions do not match Class 1.');
     problem=r4_problem(Y,spec.rank,cfg.xi);
@@ -163,7 +173,7 @@ for d=1:cfg.datasets
             result.data_seed=data_seed; result.init_seed=init_seed;
             result.U0=U0; result.spec=spec; result.xi=cfg.xi;
             result.normY2=problem.normY2;
-            result.factor_recovery=r4_factor_error(result.factors,Utrue);
+            result=r4a_attach_factor_recovery(result,Utrue,cfg.max_time);
             temporary=[filename,'.partial.mat'];
             r4_save_result(temporary,result); movefile(temporary,filename,'f');
             clear result;

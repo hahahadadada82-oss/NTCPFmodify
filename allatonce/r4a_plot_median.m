@@ -66,7 +66,7 @@ for k=1:numel(methods)
             run_norm=r.normY2;
         else
             if isnan(normY2)
-                instance=load(fullfile(outdir,'instances',sprintf('c%02d_d%03d.mat',class_id,dataset)),'Y');
+                instance=r4a_load_instance(fullfile(outdir,'instances',sprintf('c%02d_d%03d.mat',class_id,dataset)));
                 normY2=sum(double(instance.Y(:)).^2); clear instance;
             end
             run_norm=normY2;

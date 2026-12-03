@@ -1,7 +1,9 @@
 %% 统一实验入口：修改下面的配置区，然后点击 Run / 按 F5
 % 文件放在仓库根目录，与 requirements.m 同一层。
 % 统一运行原 AHALS/HER 交替算法，以及 GN/L-BFGS-B 全变量算法及各自 Halpern 加速。
-% 输出 KKT/gap 的时间性能图、终点质量分布、配对汇总表；不自动选择方法。
+% 输出 KKT 时间性能图、原目标值分布；有噪声时另输出因子恢复分布。
+% study_stage 按阶段运行六类论文实验；manual 保留原来的单组/共线性列表入口。
+% 阶段顺序与每一步配置见 EXPERIMENT_SEQUENCE_zh.md；不自动选择方法。
 % 本文件位于计算源码签名范围之外，编辑配置不会改变已有实验的源码签名。
 %
 % 用法：
@@ -12,6 +14,26 @@
 
 %% ======================== 用户配置区开始 ========================
 settings = struct();
+
+% 0. 论文实验流程。所有阶段参数都在本文件修改，不能在命令行改完 settings 再运行本文件。
+settings.study_stage = 'manual';      % 'manual' / 'screen' / 'safeguard' / 'main' / 'inner' / 'rank25' / 'median'
+settings.study_name = 'paper_revision_6classes_v1'; % 同一套实验保持不变；新协议使用新名称
+settings.study_root = '';             % 结果父目录；默认 allatonce/results/studies，再追加 study_name
+settings.study_selected_methods = {}; % 先看 screen 的 tau，再手动填 2--3 个完整 AHALS-H 方法名
+% 示例（仅示例，不会自动采用）：{'AHALS-HFA-N-BF','AHALS-HFB-E-BF','AHALS-HA-R-AF'}
+settings.study_include_hc = true;      % screen 中 HC 只保留一个代表；总计 23 种配置
+settings.study_case_ids = [];         % [] 为本阶段所有类别；也可写 [1 3] 分批运行
+settings.study_noisy_levels = [100*0.1^2/(1+0.1^2), 0]; % 单阶段相对噪声幅度 0.1
+settings.study_noise_distribution = 'gaussian'; % 有噪声三类统一；当前 Gaussian 不截断负观测
+settings.study_q_values = 5;           % safeguard 的 q；需要 q 消融可写 [1 5 10 20]
+settings.study_inner_tolerances = [1, 0.3, 0.1, 1e-2, 1e-4];
+settings.study_inner_datasets = 5;     % inner 阶段使用已保存 instance 的前 5 个
+settings.study_inner_starts = 5;       % 每个 instance 的前 5 个初值
+settings.study_inner_cases = [1, 3, 4, 6];
+settings.study_rank = 25;              % rank25 阶段：高共线性/稀疏，有/无噪声四组
+settings.study_median_source = 'main'; % median 为独立绘图阶段，不调用求解器
+settings.study_median_case = 1;
+settings.study_median_methods = {};   % []/{} 默认四个基线+已选变体；可手动指定子集
 
 % A. 执行方式
 settings.action = 'new';               % 'new' / 'resume' / 'analyze' / 'median' / 'plan'
@@ -40,8 +62,8 @@ settings.xi = 1e-30;                   % 目标函数的 ridge 正则化系数�
 settings.normalize_data = false;      % true 会同时缩放数据与真实因子
 
 % C. 配对实验规模与共同停机规则
-settings.datasets = 1;                 % 独立 instance 数量；正式实验可改为 10
-settings.starts = 3;                   % 每个 instance 的共享初值数量，1--999；可改为 10
+settings.datasets = 10;                % 独立 instance 数量；小规模试跑可改为 2 并使用新 study_name
+settings.starts = 10;                  % 每个 instance 的共享初值数量，1--999
 settings.seed = 35512;
 settings.max_iters = 1000;
 settings.max_time = 60;                % 每个方法/instance/初值的秒数预算，须有限且 > 0
@@ -59,13 +81,12 @@ settings.window_reference = 'certified_pg'; % 仅 GN/L-BFGS-B；旧 native 结�
 
 % D. 方法选择
 settings.method_mode = 'grid';         % 'grid' 自动组合；'custom' 手写完整方法名
-settings.base_methods = {'AHALS', 'GN', 'L-BFGS-B'}; % 可只保留想测试的基础算法；也可 {}
-settings.standalone_methods = {'HER'}; % 仅独立对比，不套 Halpern；可 {}
+settings.base_methods = {'AHALS'};     % 当前论文重点：AHALS 的 Halpern 加速；可手动增加其他引擎
+settings.standalone_methods = {'HER','GN','L-BFGS-B'}; % 仅基线比较，不套 Halpern
 settings.steps = {'HA', 'HFA', 'HFB'};   % 留空 {} 则仅跑基线；也支持显式加入 'HC'
 settings.modifications = {'N', 'E', 'R'};
 settings.projections = {'BF', 'AF'};
-% 默认 3*(1+3*3*2)+1=58 种（AHALS/GN/L-BFGS-B 各19种，再加HER）。
-% HC 默认不运行；显式选入时，每个基础方法只保留一个代表，总数61。
+% manual 默认 1+3*3*2+3=22 种。study screen 由 study_include_hc 决定是否另含一个 HC。
 settings.custom_methods = { ...
     'AHALS', 'AHALS-HFB-N-BF', 'HER', ...
     'GN', 'GN-HFB-N-BF', ...
@@ -100,8 +121,7 @@ settings.run_checks = true;            % true：所选引擎、检查点及原�
 
 % H. 独立的 median 绘图阶段：先看 tau，再自行填写这一组方法
 settings.median_methods = { ...
-    'AHALS','AHALS-HFB-N-BF','HER', ...
-    'GN','GN-HFB-N-BF','L-BFGS-B','L-BFGS-B-HFB-N-BF'};
+    'AHALS','HER','GN','L-BFGS-B'};     % manual median 另加自己选择的完整 Halpern 名称
 settings.median_dataset = 1;          % 已保存的同一个 instance 编号；使用其所有初值
 settings.median_axis = 'time';        % 'time' / 'iteration' / 'both'
 settings.median_output_dir = '';      % 留空：源结果目录/median/...
@@ -121,6 +141,26 @@ assert(any(strcmp(action,{'new','resume','analyze','median','plan'})), ...
     'R4U:Action','action must be new, resume, analyze, median, or plan.');
 settings.run_checks = u_flag(settings.run_checks,'run_checks');
 settings.auto_setup = u_flag(settings.auto_setup,'auto_setup');
+
+% The study planner supplies fixed case/stage paths and paired input reuse.
+% It runs one requested stage only; selection and median plotting stay manual.
+if ~strcmpi(settings.study_stage,'manual')
+    study_plan = r4a_study_plan(settings,experiment_root);
+    if any(strcmp(action,{'new','resume'})) && ~strcmpi(settings.study_stage,'median')
+        selected_bases = study_plan.required_bases;
+        u_prepare_environment(settings,selected_bases,experiment_root);
+        if settings.run_checks && ~isempty(study_plan.jobs)
+            checks = u_checks(selected_bases,study_plan.jobs(1).cfg);
+            checks.study = r4a_check_study(); assert(checks.study.passed);
+            checks.budget_endpoint = r4a_check_budget_endpoint();
+            assert(checks.budget_endpoint.passed);
+            checks.protocol_analysis = r4a_check_protocol_analysis();
+            assert(checks.protocol_analysis.passed);
+        end
+    end
+    study_report = r4a_run_study(settings,experiment_root,study_plan);
+    return;
+end
 
 if any(strcmp(action,{'resume','analyze','median'}))
     outdir = u_path(settings.existing_dir,experiment_root,'existing_dir',false);
