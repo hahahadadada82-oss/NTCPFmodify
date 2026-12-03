@@ -10,13 +10,13 @@
 %   1. 修改本配置区。
 %   2. run('run_experiments.m')，或者在编辑器中直接点击 Run。
 %   3. 单组结果路径为 outdir，多组结果路径为 outdirs；配置为 cfg / cfgs。
-% 本入口负责共同配对运行与 tau/终点分析；median 轨迹实验仍在用户选定方法后单独进行。
+% 本轮论文使用 tau、终点分布、保护统计和灵敏性结果，不再安排 median 轨迹实验。
 
 %% ======================== 用户配置区开始 ========================
 settings = struct();
 
 % 0. 论文实验流程。所有阶段参数都在本文件修改，不能在命令行改完 settings 再运行本文件。
-settings.study_stage = 'manual';      % 'manual' / 'screen' / 'safeguard' / 'main' / 'inner' / 'rank25' / 'median'
+settings.study_stage = 'manual';      % 'manual' / 'screen' / 'safeguard' / 'main' / 'inner' / 'rank25'
 settings.study_name = 'paper_revision_6classes_v1'; % 同一套实验保持不变；新协议使用新名称
 settings.study_root = '';             % 结果父目录；默认 allatonce/results/studies，再追加 study_name
 settings.study_selected_methods = {}; % 先看 screen 的 tau，再手动填 2--3 个完整 AHALS-H 方法名
@@ -31,18 +31,14 @@ settings.study_inner_datasets = 5;     % inner 阶段使用已保存 instance �
 settings.study_inner_starts = 5;       % 每个 instance 的前 5 个初值
 settings.study_inner_cases = [1, 3, 4, 6];
 settings.study_rank = 25;              % rank25 阶段：高共线性/稀疏，有/无噪声四组
-settings.study_median_source = 'main'; % median 为独立绘图阶段，不调用求解器
-settings.study_median_case = 1;
-settings.study_median_methods = {};   % []/{} 默认四个基线+已选变体；可手动指定子集
 
 % A. 执行方式
-settings.action = 'new';               % 'new' / 'resume' / 'analyze' / 'median' / 'plan'
-settings.existing_dir = '';            % resume/analyze/median：含 manifest.mat 的结果目录
+settings.action = 'new';               % 'new' / 'resume' / 'analyze' / 'plan'
+settings.existing_dir = '';            % manual 的 resume/analyze：含 manifest.mat 的结果目录
 settings.run_name = 'my_experiment';    % 新实验短名称：英文、数字、下划线或连字符
 settings.output_root = '';             % 留空：仓库/allatonce/results
 settings.new_output_dir = '';          % 留空：自动生成新目录；非空时必须尚不存在
-% resume/analyze/median 使用保存的实验配置，不采用 B--F 的新实验参数。
-% median 仅另采用 H 区中手动选择的方法与图形设置，不重新调用求解器。
+% manual 的 resume/analyze 使用保存的实验配置，不采用 B--F 的新实验参数。
 % plan 只校验并打印配置，不生成数据、不启动求解器、不编译。
 
 % B. 张量与观测噪声
@@ -119,7 +115,7 @@ settings.run_checks = true;            % true：所选引擎、检查点及原�
 % auto_setup=true：环境与编译入口统一由 requirements 管理；有效 MEX 直接复用。
 % auto_setup=false：只复用已有环境，缺失依赖会给出错误；plan/analyze 不编译。
 
-% H. 独立的 median 绘图阶段：先看 tau，再自行填写这一组方法
+% H. 历史 median 兼容参数。本轮论文不使用，也不会自动调用；无需修改本区。
 settings.median_methods = { ...
     'AHALS','HER','GN','L-BFGS-B'};     % manual median 另加自己选择的完整 Halpern 名称
 settings.median_dataset = 1;          % 已保存的同一个 instance 编号；使用其所有初值
@@ -143,7 +139,8 @@ settings.run_checks = u_flag(settings.run_checks,'run_checks');
 settings.auto_setup = u_flag(settings.auto_setup,'auto_setup');
 
 % The study planner supplies fixed case/stage paths and paired input reuse.
-% It runs one requested stage only; selection and median plotting stay manual.
+% It runs one requested stage only; variant selection stays manual.
+% The current paper workflow omits median; its old opt-in route is retained.
 if ~strcmpi(settings.study_stage,'manual')
     study_plan = r4a_study_plan(settings,experiment_root);
     if any(strcmp(action,{'new','resume'})) && ~strcmpi(settings.study_stage,'median')

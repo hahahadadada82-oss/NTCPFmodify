@@ -2,6 +2,8 @@
 
 本流程的所有可编辑参数都在仓库根目录 `run_experiments.m`。每一步修改该文件顶部配置后，运行同一个文件。不要先在命令行修改 `settings` 再运行脚本：脚本会重新建立自己的配置。
 
+本轮顺序为 `screen` → 手动选变体 → `safeguard` → `main` → `inner` → `rank25`。不安排 median 轨迹图：达到共同 KKT 精度的效率由时间 tau 图体现，解质量和初始化差异由全部配对运行的终点分布体现。
+
 ## 本次采用的评价结果
 
 - 所有问题：达到共同正则化 KKT 容差的时间性能图。
@@ -199,23 +201,7 @@ comparisons/guard_on_off/<类别>/
 
 六类主比较继续采用前述原目标值/有噪声因子恢复图，不新增必须的clean tensor恢复图。保护版本和无检查版本有各自结果目录，不将无检查时间归到带保护的算法名下。
 
-## 4. 按你的选择单独画 median 曲线
-
-这一阶段只读取结果，不调用求解器，不再生成instance。
-
-```matlab
-settings.study_stage = 'median';
-settings.action = 'analyze';
-settings.study_median_source = 'main'; % 也支持 screen/safeguard/rank25_on/rank25_off
-settings.study_median_case = 3;        % 选一个类别
-settings.median_dataset = 1;           % 该类别的一个固定instance
-settings.median_axis = 'time';
-settings.study_median_methods = {};    % 默认四个基线+手动选定的变体
-```
-
-运行同一个入口。如需子集，在 `study_median_methods` 中填写完整名称。图形保留已有median定义：每种方法按预算内终点目标排序，选一个实际中位运行，并保留真实停止位置。它不代替主实验的全部终点分布。
-
-## 5. 内层阈值灵敏性
+## 4. 内层阈值灵敏性
 
 ```matlab
 settings.study_stage = 'inner';
@@ -239,7 +225,7 @@ settings.study_inner_tolerances = [1 0.3 0.1 1e-2 1e-4];
 
 代码内部比较平方量时使用 `delta^2`。本次没有改变AHALS内层更新公式。
 
-## 6. 较高秩R=25补充实验
+## 5. 较高秩R=25补充实验
 
 ```matlab
 settings.study_stage = 'rank25';
@@ -263,7 +249,7 @@ comparisons/rank25_guard_on_off/<类别_R25>/
 
 `05_rank25/summary/rank_comparison_summary.csv` 汇总对应的R25结果，以及已经完成的R5主比较和保护结果。原目标的绝对尺度可能随rank改变，所以主要在同一个rank和类别内比较各方法；跨rank的效率同时阅读共同KKT达标率和时间。
 
-## 7. 续跑、重画和存储
+## 6. 续跑、重画和存储
 
 - 中断后：保持同一 `study_name` 和协议，设置原来的 `study_stage`，将 `action='resume'`，运行同一文件。完整结果跳过，未完成部分继续。
 - 分批类别：用 `study_case_ids=[1 2]` 等过滤；后续恢复 `[]` 时会补齐尚缺类别。
@@ -273,7 +259,7 @@ comparisons/rank25_guard_on_off/<类别_R25>/
 
 筛选阶段为每个instance保存一次完整Y。保护、主比较和灵敏性等派生阶段保存经校验的轻量引用，避免为每个参数复制64MB张量。R25建立自己的数据存储。移动结果时请移动整个study目录；不要只复制一个派生目录后删除其引用的数据目录。保存的每次运行只含关键标量轨迹、初始/终端/预算内因子、保护诊断及复现参数，不含全部大张量历史。
 
-## 8. 本次验证范围
+## 7. 本次验证范围
 
 开发环境没有MATLAB或Windows MEX运行时。提交前进行MATLAB语法解析和代码审查；新增的小型MATLAB检查已接入正式批次前的预检：
 

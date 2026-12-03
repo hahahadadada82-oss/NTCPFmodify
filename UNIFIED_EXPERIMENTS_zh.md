@@ -7,7 +7,7 @@
 
 **以后主要修改和运行仓库根目录的 `run_experiments.m`，文件名末尾有 s。** 原来的 `run_experiment.m` 只是兼容入口，会转到同一个文件，不再维护另一套参数。
 
-这一个入口可以选择 AHALS、HER、GN、L-BFGS-B，以及以 AHALS、GN、L-BFGS-B 为基础的 Halpern 配置。先进行配对实验和 \(\tau\)-plot 分析，再由你手动指定方法画 median 曲线。
+这一个入口可以选择 AHALS、HER、GN、L-BFGS-B，以及以 AHALS、GN、L-BFGS-B 为基础的 Halpern 配置。本轮论文使用配对实验、\(\tau\)-plot 和终点质量分布，筛选后由你手动指定要保留的变体，不再安排 median 曲线。
 
 ## 1. 重启 MATLAB 后怎么运行
 
@@ -195,7 +195,7 @@ settings.inner_iters = 500;
 - `recovery_threshold`：无噪声相对重构误差的分析阈值。
 - 这两个设置都不替代共同 KKT 停机准则；最佳观测值也不是已证明的最优值。
 
-## 6. 先看 τ 图，再单独选择 median
+## 6. τ 图与终点质量分布
 
 第一阶段自动生成：
 
@@ -211,25 +211,9 @@ settings.inner_iters = 500;
 
 \(\tau\) 的横轴是**时间比**，不是迭代次数。总图以同一配对试验中全部选中方法的最快成功时间为分母；组内图仅用该图显示的方法。应结合成功比例、终点质量以及恢复次数判断效果。若运行进入 PG 恢复阶段，最终表现也包含该阶段的贡献，解释加速效果时应同时报告。
 
-看完以后，在同一个配置区手动填写：
+本轮论文采用 [五阶段调用流程](EXPERIMENT_SEQUENCE_zh.md)：筛选、保护统计、选定方法主比较、内层灵敏性、较高秩补充。主结果仅保留 KKT 时间 tau 图、原目标值分布，以及有噪声时的因子恢复分布。`primary_outputs_only=true` 的分阶段入口会抑制上表中的旧辅助图。
 
-```matlab
-settings.action = 'median';
-settings.existing_dir = 'E:\你的结果目录'; % 其中应有 manifest.mat
-settings.median_methods = { ...
-    'AHALS', 'AHALS-HFB-N-BF', ...
-    'GN', 'GN-HFB-N-BF', ...
-    'L-BFGS-B', 'L-BFGS-B-HFB-R-AF'};
-settings.median_dataset = 1;
-settings.median_axis = 'both';          % 'time' / 'iteration' / 'both'
-settings.median_output_dir = '';        % 自动放入该批结果的 median 子目录
-```
-
-再次运行 `run_experiments.m`。这里读取第一阶段已保存的标量轨迹，不重新运行求解器、不编译 MEX，也不会自动选“最好的三个”方法。
-
-每个方法根据该 instance 各初值的**预算内终点未正则化拟合值**排序，选择中位位置对应的一条真实运行轨迹。偶数个初值时，从中间两条中选初值编号较小的一条，不把两条曲线平均。无有效终点的运行按 \(\mathrm{Inf}\) 排序并保留在统计中；任一中位位置无效时，该方法不生成代表曲线，并明确记录。
-
-每个 PDF 有三个面板：未正则化拟合值、相对重构误差、在线正则化 KKT。曲线只画到实际保存的预算内终止点，不延长到未运行的时间或迭代次数。输出包含 `median_time.pdf`、`median_iteration.pdf`（依所选横轴）、`median_curves.mat`、`selected_runs.csv`、`all_starts_endpoints.csv` 和 `endpoint_summary.csv`。这与逐时刻对不同运行取点态中位数是不同的图。第一阶段没有保存完整因子轨迹，若还需要随迭代变化的因子恢复误差，应另做选定方法的诊断实验。
+不再选择某一次中位运行作为论文代表轨迹。现有标量轨迹继续供 KKT 首次达标时间和保护统计使用；历史 median 绘图函数仅保留兼容，不由本轮流程调用。
 
 ## 7. 续跑、重分析和数据复用
 

@@ -6,7 +6,7 @@ MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, 
 
 新的六类论文流程见 [完整实验顺序与调用](EXPERIMENT_SEQUENCE_zh.md)：
 `screen` → 手动选变体 → `safeguard` → `main` → `inner` → `rank25`；
-`median` 独立绘图。无噪声输出原目标值分布；有噪声另外输出因子恢复分布。
+本轮不安排 median 曲线。无噪声输出原目标值分布；有噪声另外输出因子恢复分布。
 保护阶段自动输出真实检查/拒绝率和耗时统计，派生阶段复用实际输入和兼容结果。
 
 在仓库根目录打开 [run_experiments.m](run_experiments.m)，修改顶部配置后直接运行。
@@ -29,15 +29,17 @@ GN/L-BFGS-B 使用带下降证书的参考点，并在原生算法非 KKT 退出
 所有方法每个实际迭代点均检查同一正则化 KKT 指标，终点拟合质量报告未正则化目标值。
 关闭 safeguard 可做无检查消融，但不对应检查点收敛定理。
 
-`new/resume/analyze/plan/median` 分别用于新实验、续跑、重新分析、查看配置和手选 median 绘图。
-总 tau 图、分基础算法的 tau 图和终点分布保留各自的比较含义；median 由作者明确选择方法后
-单独调用，不会自动挑选“最好三种”。详见 [统一入口中文说明](UNIFIED_EXPERIMENTS_zh.md)
+`new/resume/analyze/plan` 分别用于新实验、续跑、重新分析和查看配置。
+本轮由 KKT 时间 tau 图、终点质量分布、保护统计和灵敏性结果支撑实验结论；
+筛选后仍由作者手动选择变体。详见 [统一入口中文说明](UNIFIED_EXPERIMENTS_zh.md)
 及 [实现与验证说明](allatonce/README.md)。
 
 源码更新后使用新结果目录，保留旧结果。相同源码和配置的中断批次才使用 `resume`。
 当前发布经过静态检查；MATLAB/native 检查由作者环境中的 `run_checks=true` 执行。
 
-## 原 23 配置修订实验：保留的两个阶段入口
+## 历史兼容入口：原 23 配置两阶段实验（本轮不采用 median 阶段）
+
+以下保留旧版调用供既有结果使用。本轮论文按上面的五阶段流程执行，主比较后直接进入内层灵敏性与较高秩实验。
 
 本轮全部实验代码已放在同一个仓库中。使用 `reviewer4-revision-20261130`
 分支，并阅读 [完整中文运行说明](revision/round2/README_zh.md)。
