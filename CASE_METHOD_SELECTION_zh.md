@@ -1,170 +1,127 @@
-# 两类有噪声 dense 问题：固定各自完整方法名单
+# 两类 noisy dense 补充实验：整理后的完整入口
 
-## 已确定的比较方法
+本轮仅运行 C02（低共线性 0.2、有噪声）和 C04（高共线性 0.95、有噪声），顺序为 **safeguard → inner → rank25**。原 screen 已完成时不需要重跑；main 不是这三个阶段的前置依赖。
 
-| 类别 | 完整方法名单 |
+## 1. 一次更新，后续只改阶段
+
+将本更新包解压到仓库根目录，覆盖同名文件，与 requirements.m 保持同级：
+
+- run_experiments.m：已经整理好的完整入口，默认 stage=safeguard、action=new。
+- r4u_study_plan.m、r4u_run_study.m、r4u_run_class1.m：上一版按类别选方法的适配文件，本包中的内容与上一版一致。
+
+可以先备份本机旧的 run_experiments.m。此次直接使用包内完整文件，不再把若干配置段追加到旧配置后面。
+
+MATLAB 命令窗口运行：
+
+```matlab
+cd('E:\tensor_ALS\tensor_ALS_code\code_for_review\NTCPFmodify-reviewer4-revision-20261130');
+run_experiments
+```
+
+auto_setup=true 会自动调用 requirements 恢复所需环境。该完整文件已经调用 r4u 适配入口，不需要再运行安装脚本。
+
+## 2. 已整理的固定配置
+
+| 项目 | 值 |
 |---|---|
-| C02：低共线性0.2，有噪声 | AHALS-HFB-E-BF、AHALS-HFB-R-AF、AHALS-HFA-E-BF、AHALS |
-| C04：高共线性0.95，有噪声 | AHALS-HA-R-AF、AHALS-HFB-E-AF、HER |
+| 原 screen study | paper_revision_6classes_seed1_t600_noise3_3 |
+| 本次结果选择名 | noisy_dense_methods_v1 |
+| 类别 / inner 类别 | 都是 [2,4]，各只赋值一次 |
+| C02 方法 | AHALS-HFB-E-BF、AHALS-HFB-R-AF、AHALS-HFA-E-BF、AHALS |
+| C04 方法 | AHALS-HA-R-AF、AHALS-HFB-E-AF、HER |
+| 尺寸 | 200×200×200 |
+| 主协议秩 / 高秩阶段 | rank=5 / study_rank=25 |
+| 噪声 | half-normal；加性、乘性阶段参数均为3 |
+| 共享输入 | seed=1；主实验每类10个instance×10个初值 |
+| 每次预算 | max_iters=1000；max_time=600秒 |
+| 外层停机 | 正则化目标的KKT阈值1e-6，每个实际迭代点检查 |
+| 主协议内层参数 | inner_iters=500；inner_tolerance=0.1 |
+| 检查周期 | q=5 |
+| 灵敏性参数 | [0.3,0.1,1e-2,1e-4]，4档；每类5×5配对 |
 
-这份名单用于 safeguard、inner tolerance、rank25 三个补充阶段。C02严格4种，C04严格3种；不额外加入其他基线。两个类别分别绘制tau、终点目标值和因子恢复图。
+原 study_name、seed、噪声定义、预算等与父 screen 保持一致。study_include_hc=true 只保持原23方法screen协议；逐类补充实验仍严格使用4种/3种方法。
 
-## 一次性更新
+每个设置在用户配置区只保留一次。后续在文件中修改 stage/action，不是在命令行先改 settings 后再运行脚本。
 
-把更新包中的根目录文件放到项目根目录，与现有 `run_experiments.m`、`requirements.m` 同级：
+## 3. 第一步：safeguard
 
-- `r4u_study_plan.m`
-- `r4u_run_study.m`
-- `r4u_run_class1.m`
-- `install_noisy_dense_study.m`
-
-保留你本机已配置的 `run_experiments.m`，在 MATLAB 仓库根目录运行：
-
-```matlab
-install_noisy_dense_study
-```
-
-安装器先做不运行求解器的规划检查，备份当前入口，只替换规划/执行调用。它可重复运行，保留原用户配置。不要把这些文件放到allatonce或revision中。
-
-本次新增和修改都位于根目录。原AHALS/HER/其他求解器、生成器、停机准则、保护检查、原source_signature和旧manifest不变。根目录执行适配保留原数据/源码/原生引擎/预算/输入身份校验，取消“比较名单必须另含裸AHALS”的实验设计限制；新运行另记录执行适配文件的摘要。
-
-## 用户配置区：一次填好方法名单
-
-以下内容都写在现有 `run_experiments.m` 用户配置区，不是在命令行设置后再运行脚本：
-
-```matlab
-settings.study_case_ids = [2, 4];
-settings.study_inner_cases = [2, 4];
-
-settings.study_methods_by_case = struct();
-settings.study_methods_by_case.C02 = { ...
-    'AHALS-HFB-E-BF', ...
-    'AHALS-HFB-R-AF', ...
-    'AHALS-HFA-E-BF', ...
-    'AHALS'};
-
-settings.study_methods_by_case.C04 = { ...
-    'AHALS-HA-R-AF', ...
-    'AHALS-HFB-E-AF', ...
-    'HER'};
-
-settings.study_selection_name = 'noisy_dense_methods_v1';
-settings.study_selected_methods = {}; % 逐类名单生效时，不再使用旧的全局H名单
-```
-
-使用同一套已经含C02/C04 screen输入的 `study_name`、`study_root`，保留其seed与噪声分布。新的方法选择另存为：
-
-```text
-仓库/allatonce/results/selected/noisy_dense_methods_v1/
-```
-
-新选择目录记录父study与逐类名单，继续精确引用父study的原screen Y/U0；不会把旧7方法批次的manifest改成4/3方法。若后续要更换名单，用新的 `study_selection_name`。原始23方法screen及旧补充实验结果继续保留。
-
-## 共用参数
-
-按当前原主协议保留：
-
-```matlab
-settings.dims = [200, 200, 200];
-settings.rank = 5;                 % 原study主协议
-settings.study_rank = 25;          % rank25专用
-settings.datasets = 10;
-settings.starts = 10;
-settings.max_iters = 1000;
-settings.max_time = 600;
-settings.kkt_tolerance = 1e-6;
-settings.inner_iters = 500;
-settings.inner_tolerance = 0.1;
-settings.check_interval = 5;
-settings.study_q_values = 5;
-settings.study_noisy_levels = [3, 3];
-```
-
-保留原seed、study_noise_distribution、xi与数据归一化设置。三个阶段自动按照各自政策设置guard；KKT始终每步计算。
-
-## 1. safeguard
+默认已配置：
 
 ```matlab
 settings.study_stage = 'safeguard';
 settings.action = 'new';
 ```
 
-保存文件后运行：
+保存文件后运行 run_experiments。
 
-```matlab
-run_experiments
-```
+- 读取原 C02/C04 screen 保存的实际张量和初始因子。
+- C02复用AHALS，新增3种Halpern的check-on运行；C04复用HER，新增2种Halpern的check-on运行。
+- 两类均采用q=5，与原screen相同方法的check-off结果配对比较。
+- 在原结果完整且通过配置/源码/环境一致性检查时，共700条记录、500次新增求解。
 
-每类10×10配对：
+该阶段统计实际检查、拒绝/回退次数、耗时，以及on/off终点质量差异。是否能得出“回退很少”，应依据结果。
 
-- C02：复用原screen的AHALS；重新运行3种H方法的q=5保护版本；
-- C04：复用原screen的HER；重新运行2种H方法的q=5保护版本。
+## 4. 第二步：inner tolerance
 
-700条记录，新增500次求解。原screen的无保护H结果继续作为配对对照。
-
-结果在新选择目录下：
-```text
-02_safeguard/q005/C02_dense_low_noisy_R5/
-02_safeguard/q005/C04_dense_high_noisy_R5/
-comparisons/guard_q005_vs_screen/C02_dense_low_noisy_R5/
-comparisons/guard_q005_vs_screen/C04_dense_high_noisy_R5/
-```
-
-## 2. inner tolerance
-
-完成safeguard后，在同一配置区改：
+第一步完成后，只将文件顶部阶段改为：
 
 ```matlab
 settings.study_stage = 'inner';
 settings.action = 'new';
-settings.study_inner_tolerances = [1, 0.3, 0.1, 1e-2, 1e-4];
-settings.study_inner_datasets = 5;
-settings.study_inner_starts = 5;
 ```
 
-运行同一个 `run_experiments`。每类仍使用自己的4种/3种名单，前5个instances、每个前5个初值，R5、q=5保护。0.1档复用新选择目录下的safeguard结果。
+保存，再运行 run_experiments。无需再改其余设置。
 
-共875条记录，新增700次求解。若将两个专用规模字段改为10，则是3500条记录、2800次新增求解。全局 `inner_tolerance=0.1` 不改，扫描用 `study_inner_tolerances`。
+- 仅C02/C04，各保留自己的4种/3种名单。
+- 使用原screen前5个instance、每个前5个初值；R5、q=5、check-on。
+- 扫描[0.3,0.1,1e-2,1e-4]四档；0.1档复用第一步的safeguard结果。
+- 共700条记录、525次新增求解。
 
-## 3. rank25
+全局inner_tolerance仍为0.1；扫描由study_inner_tolerances决定。本版保留用户最新的4档，没有另加1这一档。
+
+如确实要将灵敏性实验扩大到每类10×10，只改study_inner_datasets和study_inner_starts为10；四档对应2800条记录、2100次新增求解。
+
+## 5. 第三步：R=25
+
+第二步完成后，只将阶段改为：
 
 ```matlab
 settings.study_stage = 'rank25';
 settings.action = 'new';
-settings.study_rank = 25;
-settings.rank = 5;
-settings.inner_tolerance = 0.1;
 ```
 
-运行同一个 `run_experiments`。每类10×10，重新生成R25数据；各方法仍精确按类使用4种/3种。每类先guard-on，再guard-off：
+保存，再运行 run_experiments。保持rank=5和study_rank=25不变：前者记录父screen主协议，后者决定本阶段实际求解R25。
 
-- C02：on跑4种，off复用AHALS、重新跑3种H；
-- C04：on跑3种，off复用HER、重新跑2种H。
+- 每类新生成R25张量，10个instance×10个初值。
+- 每类先运行check-on，再运行check-off；on/off使用相同的实际张量和初值。
+- C02的off复用AHALS，只重新运行3种Halpern；C04的off复用HER，只重新运行2种Halpern。
+- 共1400条记录、1200次新增求解。
 
-共1400条记录，新增1200次求解。C04的off真实读取on保存的U0，不需要补跑AHALS或伪造AHALS结果。
+## 6. 输出位置与续跑
 
-输出在：
+所有补充实验保存在：
+
 ```text
-05_rank25/on_q005/C02_dense_low_noisy_R25/
-05_rank25/on_q005/C04_dense_high_noisy_R25/
-05_rank25/off/C02_dense_low_noisy_R25/
-05_rank25/off/C04_dense_high_noisy_R25/
+仓库/allatonce/results/selected/noisy_dense_methods_v1/
 ```
 
-## 汇总和图的解释
+| 阶段 | 子目录 |
+|---|---|
+| safeguard | 02_safeguard/q005/C02_dense_low_noisy_R5/ 和 C04_dense_high_noisy_R5/ |
+| safeguard配对对比 | comparisons/guard_q005_vs_screen/ |
+| inner | 04_inner/delta_0p3/、delta_0p1/、delta_0p01/、delta_0p0001/，各自再分C02/C04 |
+| R25 check-on | 05_rank25/on_q005/，各自再分C02/C04的R25目录 |
+| R25 check-off | 05_rank25/off/，各自再分C02/C04的R25目录 |
+| 阶段按类汇总 | 各阶段/by_case/C02/summary/、C04/summary/ |
 
-每个类别内的tau分母只用该类实际选定的方法：
+τ图、终点原目标值分布、因子恢复分布按类别分别生成。C04没有单独选择AHALS，因此原paired_acceleration_summary.csv中相对AHALS的速度比可能为NaN/无配对；这不影响C04与HER的图形比较。
 
-- C02以4种方法中最快者归一化；
-- C04以3种方法中最快者归一化。
+中断续跑：保持当前stage及其它参数，只改settings.action='resume'。只重新分析：保持当前stage，改为'analyze'。预览任务：改为'plan'，不运行求解器。
 
-不同名单不会合并成一张跨类tau图，也不会把未选择的方法当失败。阶段汇总按类放到 `阶段/by_case/C02/summary/` 和C04对应目录，带类别标签的CSV在阶段 `summary/` 汇总。inner的C02/C04灵敏性PDF也复制到阶段 `summary/`。
+main是可选的结果整理阶段：在safeguard之后，将所选方法的screen check-off结果复用到03_main并重新分析；不新增求解。当前这三组补充实验可以直接跳过main。
 
-C04的 `paired_acceleration_summary.csv` 原来定义的是H相对于裸AHALS的速度比；此次未选择AHALS，该项可为NaN/无配对，不能把它当作与HER的速度比。C04的三方法tau和终点分布可正常比较H与HER。
+## 本次修改与验证
 
-## 续跑与验证
+本次只整理run_experiments.m的说明和用户配置区，并更新本说明。原配置区之后的执行函数保持一致，三个r4u文件、数值求解器、数据生成、KKT、safeguard、签名校验以及旧结果均未修改。
 
-中断后保持同一阶段、名单、选择名称及全部参数，改 `settings.action='resume'` 再运行。只重新分析改 `'analyze'`；只预览任务改 `'plan'`。
-
-交付前进行了MATLAB静态语法检查和执行代码审查。当前开发环境没有MATLAB/Octave，未运行论文求解器。安装器在用户MATLAB中检查精确方法列表、C04不补AHALS、三阶段规模、源输入路径、基线复用、R5/R25协议，以及安装前后原计算源码签名保持不变。
-
+交付前核对每个配置字段只赋值一次，核对三阶段输入/复用关系，并做MATLAB静态语法检查。开发环境无MATLAB，未执行正式实验。

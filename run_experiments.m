@@ -1,131 +1,90 @@
-%% 统一实验入口：修改下面的配置区，然后点击 Run / 按 F5
-% 文件放在仓库根目录，与 requirements.m 同一层。
-% 统一运行原 AHALS/HER 交替算法，以及 GN/L-BFGS-B 全变量算法及各自 Halpern 加速。
-% 输出 KKT 时间性能图、原目标值分布；有噪声时另输出因子恢复分布。
-% study_stage 按阶段运行六类论文实验；manual 保留原来的单组/共线性列表入口。
-% 阶段顺序与每一步配置见 EXPERIMENT_SEQUENCE_zh.md；不自动选择方法。
-% 本文件位于计算源码签名范围之外，编辑配置不会改变已有实验的源码签名。
-%
-% 用法：
-%   1. 修改本配置区。
-%   2. run('run_experiments.m')，或者在编辑器中直接点击 Run。
-%   3. 单组结果路径为 outdir，多组结果路径为 outdirs；配置为 cfg / cfgs。
-% 本轮论文使用 tau、终点分布、保护统计和灵敏性结果，不再安排 median 轨迹实验。
+%% 统一实验入口：本轮两类noisy dense补充实验
+% 放在仓库根目录，与requirements.m及r4u_*文件同级。
+% 原screen已完成；本次按safeguard -> inner -> rank25依次运行。
+% 只在下面唯一的用户配置区修改参数，保存后点击Run或在命令行运行run_experiments。
+% 完整操作说明见CASE_METHOD_SELECTION_zh.md。
+% 本文件位于计算源码签名范围之外，修改配置不会更改原数值求解器签名。
+% 下方配置针对本轮study实验；其后的通用执行函数保留不变。
 
 %% ======================== 用户配置区开始 ========================
 settings = struct();
 
-% 0. 论文实验流程。所有阶段参数都在本文件修改，不能在命令行改完 settings 再运行本文件。
-settings.study_stage = 'manual';      % 'manual' / 'screen' / 'safeguard' / 'main' / 'inner' / 'rank25'
-settings.study_name = 'paper_revision_6classes_v1'; % 同一套实验保持不变；新协议使用新名称
-settings.study_root = '';             % 结果父目录；默认 allatonce/results/studies，再追加 study_name
-settings.study_selected_methods = {}; % 先看 screen 的 tau，再手动填 2--3 个完整 AHALS-H 方法名
-% 示例（仅示例，不会自动采用）：{'AHALS-HFA-N-BF','AHALS-HFB-E-BF','AHALS-HA-R-AF'}
-settings.study_methods_by_case = struct(); % 可填C02/C04等完整方法名单；非空时不自动补基线
-settings.study_selection_name = '';   % 逐类方法实验的独立结果名；留空时由协议和名单生成
-settings.study_include_hc = true;      % screen 中 HC 只保留一个代表；总计 23 种配置
-settings.study_case_ids = [];         % [] 为本阶段所有类别；也可写 [1 3] 分批运行
-settings.study_noisy_levels = [100*0.1^2/(1+0.1^2), 0]; % 单阶段相对噪声幅度 0.1
-settings.study_noise_distribution = 'gaussian'; % 有噪声三类统一；当前 Gaussian 不截断负观测
-settings.study_q_values = 5;           % safeguard 的 q；需要 q 消融可写 [1 5 10 20]
-settings.study_inner_tolerances = [1, 0.3, 0.1, 1e-2, 1e-4];
-settings.study_inner_datasets = 5;     % inner 阶段使用已保存 instance 的前 5 个
-settings.study_inner_starts = 5;       % 每个 instance 的前 5 个初值
-settings.study_inner_cases = [1, 3, 4, 6];
-settings.study_rank = 25;              % rank25 阶段：高共线性/稀疏，有/无噪声四组
+%% 1. 当前补充实验：依次运行 safeguard -> inner -> rank25
+% 每完成一个阶段，只修改下一行的阶段名，保存后再次运行本文件。
+settings.study_stage = 'safeguard';
+settings.action = 'new';             % 中断续跑：resume；只分析：analyze；只预览：plan
 
-% A. 执行方式
-settings.action = 'new';               % 'new' / 'resume' / 'analyze' / 'plan'
-settings.existing_dir = '';            % manual 的 resume/analyze：含 manifest.mat 的结果目录
-settings.run_name = 'my_experiment';    % 新实验短名称：英文、数字、下划线或连字符
-settings.output_root = '';             % 留空：仓库/allatonce/results
-settings.new_output_dir = '';          % 留空：自动生成新目录；非空时必须尚不存在
-% manual 的 resume/analyze 使用保存的实验配置，不采用 B--F 的新实验参数。
-% plan 只校验并打印配置，不生成数据、不启动求解器、不编译。
+%% 2. 原 screen 数据来源与本次结果名称
+settings.study_name = 'paper_revision_6classes_seed1_t600_noise3_3';
+settings.study_root = '';            % 原screen父目录，留空使用仓库内默认位置
+settings.study_selection_name = 'noisy_dense_methods_v1';
+settings.study_case_ids = [2, 4];     % 仅C02低共线性有噪声、C04高共线性有噪声
+settings.study_include_hc = true;     % 保持原23方法screen协议；不向下方名单添加HC
+settings.study_selected_methods = {}; % 本次采用下面的逐类完整名单
 
-% B. 张量与观测噪声
-settings.dims = [200, 200, 200];        % 三个维度，均 >= rank；第三维 >= 2
-settings.rank = 5;
-settings.factor_type = 'dense';        % 'dense' 或 'sparse'
-settings.collinearity_mode = 'pairwise'; % 'pairwise'：每对列的余弦；'mean'：旧平均余弦
-settings.collinearity = 0.95;          % pairwise 要求 0 <= c < 1；mean 保留旧构造
-% 可写成 [0.2, 0.5, 0.8, 0.95]：按列表分别运行，分别保存，不合并 tau 图。
-settings.zero_fraction = 0.8;          % 仅 sparse：因子元素置零的概率，0 <= p < 1
-% sparse 或 rank=1 时不控制列共线性；其配置中 c=NaN 表示“不适用”。
-settings.noise_levels = [0, 0];        % [加性阶段参数, 乘性阶段参数]；各自 0 <= ell < 100
-settings.noise_distribution = 'half-normal'; % 'half-normal' 或 'gaussian'
-% [0,0] 为无观测噪声；[3,3] 是两个阶段的参数，不表示总噪声恰好为 3%。
-% 每阶段使用 sqrt(ell/(100-ell)) 缩放；实际噪声比例保存于 generation.relative_noise。
-settings.xi = 1e-30;                   % 目标函数的 ridge 正则化系数，不是观测噪声
-settings.normalize_data = false;      % true 会同时缩放数据与真实因子
+%% 3. 各类别的完整方法名单
+settings.study_methods_by_case = struct();
 
-% C. 配对实验规模与共同停机规则
-settings.datasets = 10;                % 独立 instance 数量；小规模试跑可改为 2 并使用新 study_name
-settings.starts = 10;                  % 每个 instance 的共享初值数量，1--999
-settings.seed = 35512;
+settings.study_methods_by_case.C02 = { ...
+    'AHALS-HFB-E-BF', ...
+    'AHALS-HFB-R-AF', ...
+    'AHALS-HFA-E-BF', ...
+    'AHALS'};
+
+settings.study_methods_by_case.C04 = { ...
+    'AHALS-HA-R-AF', ...
+    'AHALS-HFB-E-AF', ...
+    'HER'};
+
+%% 4. 张量、观测噪声与共享初值
+settings.dims = [200, 200, 200];
+settings.rank = 5;                   % 始终保留原R5主协议；R25使用第8节study_rank
+settings.zero_fraction = 0.8;        % 保留父study协议中的稀疏参数
+settings.datasets = 10;
+settings.starts = 10;
+settings.seed = 1;
+settings.study_noisy_levels = [3, 3];
+settings.study_noise_distribution = 'half-normal';
+settings.xi = 1e-30;
+settings.normalize_data = false;
+% C02/C04自动分别使用pairwise cosine 0.2/0.95。
+% safeguard和inner读取原screen保存的实际张量、初值；rank25生成新的R25数据。
+
+%% 5. 共同求解预算、停机与子求解器参数
 settings.max_iters = 1000;
-settings.max_time = 60;                % 每个方法/instance/初值的秒数预算，须有限且 > 0
-settings.kkt_tolerance = 1e-6;         % 所有方法在每个实际迭代点检查相同的正则化 KKT
-settings.halpern_safeguard = true;     % true：启用有认证参考与恢复分支的 sliding-window 检查
-settings.check_interval = 5;          % q：每 q 个外层迭代点检查一次；q=1 即每步检查
-settings.window_reference = 'certified_pg'; % 仅 GN/L-BFGS-B；旧 native 结果仅供分析
-% AHALS 加速保留原 exact-column reference，不换成全变量投影梯度步。
-% 窗口检查决定是否接受加速；KKT 停机检查始终每步执行。
-% certified_pg：首次基础更新满足最低下降量时直接复用；否则用带回溯的全变量投影梯度参考步。
-% 窗口检查失败时采用该参考点。证书的梯度复用检查点已经计算的 KKT 梯度。
-% 原生 GN 信赖域 / L-BFGS-B 线搜索仍属于基础更新 T。
-% 原生步无法继续时，先完成认证检查点，再以投影梯度检查点继续至共同KKT或预算。
-% false 可单独做无检查消融实验，但不对应检查点收敛定理。
-
-% D. 方法选择
-settings.method_mode = 'grid';         % 'grid' 自动组合；'custom' 手写完整方法名
-settings.base_methods = {'AHALS'};     % 当前论文重点：AHALS 的 Halpern 加速；可手动增加其他引擎
-settings.standalone_methods = {'HER','GN','L-BFGS-B'}; % 仅基线比较，不套 Halpern
-settings.steps = {'HA', 'HFA', 'HFB'};   % 留空 {} 则仅跑基线；也支持显式加入 'HC'
-settings.modifications = {'N', 'E', 'R'};
-settings.projections = {'BF', 'AF'};
-% manual 默认 1+3*3*2+3=22 种。study screen 由 study_include_hc 决定是否另含一个 HC。
-settings.custom_methods = { ...
-    'AHALS', 'AHALS-HFB-N-BF', 'HER', ...
-    'GN', 'GN-HFB-N-BF', ...
-    'L-BFGS-B', 'L-BFGS-B-HFB-R-BF'};
-% 仅 method_mode='custom' 时采用上面列表；自动补入对应基线，并打印实际列表。
-
-% E. 分析指标（不作为新的在线停机条件）
-settings.gap_fraction = 1e-4;           % 相对本批最佳观测 data-fit 的 gap 阈值
-settings.recovery_threshold = 1e-8;     % 无噪声相对重构误差阈值
-
-% F. 子求解器参数：AHALS 原有内层更新保持不变
-settings.inner_iters = 500;            % AHALS/HER 内层最大扫描次数
-settings.inner_tolerance = 0.1;        % 内层 Frobenius 范数变化比例；可改为0.01，代码内部平方
+settings.max_time = 600;
+settings.kkt_tolerance = 1e-6;
+settings.inner_iters = 500;
+settings.inner_tolerance = 0.1;       % 主协议值不改；inner阶段扫描第7节的列表
 settings.lbfgs_memory = 10;
 settings.cg_max_iters = 15;
 settings.cg_tol = 1e-6;
-settings.max_total_iters = [];         % [] -> 100*(max_iters+1)，L-BFGS-B 通信调用上限
-settings.gn_delta = [];                % [] 使用 GN 默认初始信赖域半径
+settings.max_total_iters = [];
+settings.gn_delta = [];
 
-% G. 可选输入复用与环境路径
-settings.source_class_dir = '';        % 默认生成新数据；仅可填参数匹配、已完成的旧批次
-% 改尺寸/秩/共线性值或定义/噪声时应留空，避免复用原设置的张量。
-% 接受带 manifest/instances/runs 的兼容批次，不接受独立 Y.mat/initialset.mat 目录。
-settings.tensorlab_root = '';          % 留空：复用当前路径或查找仓库中的 Tensorlab
-settings.lbfgsb_root = '';             % 留空：复用已编译 hook 对应的安装/build 记录
-% 若切换 L-BFGS-B 源码安装，需要先用 r4a_build_lbfgsb(新路径) 重建 hook。
-settings.auto_setup = true;            % new/resume 自动运行 requirements，缺失接口才构建
-settings.mingw_root = 'D:\mingw81';    % 仅 Windows 需要；必须包含 bin\gcc.exe
-settings.run_checks = true;            % true：所选引擎、检查点及原生退出恢复的小型检查
-% auto_setup=true：环境与编译入口统一由 requirements 管理；有效 MEX 直接复用。
-% auto_setup=false：只复用已有环境，缺失依赖会给出错误；plan/analyze 不编译。
+%% 6. 保护检查与分析
+settings.check_interval = 5;
+settings.study_q_values = 5;
+% safeguard和inner自动开启q=5检查；rank25依次运行check-on/check-off。
+% KKT在每个实际迭代点检查，和是否开启safeguard分开。
+settings.gap_fraction = 1e-4;
+settings.recovery_threshold = 1e-8;
 
-% H. 历史 median 兼容参数。本轮论文不使用，也不会自动调用；无需修改本区。
-settings.median_methods = { ...
-    'AHALS','HER','GN','L-BFGS-B'};     % manual median 另加自己选择的完整 Halpern 名称
-settings.median_dataset = 1;          % 已保存的同一个 instance 编号；使用其所有初值
-settings.median_axis = 'time';        % 'time' / 'iteration' / 'both'
-settings.median_output_dir = '';      % 留空：源结果目录/median/...
-% 每种方法按预算内终点 data-fit 排序，取一个实际中位运行，不拼接不同运行。
-% 偶数个初值时，两个中间运行中选初值编号较小者；保留真实停止位置。
-% 画原始 data-fit、相对重构残差和正则化 KKT；无须 MEX，不生成新实验。
+%% 7. inner tolerance灵敏性实验：两类、四档、每类5x5配对
+settings.study_inner_cases = [2, 4];
+settings.study_inner_datasets = 5;
+settings.study_inner_starts = 5;
+settings.study_inner_tolerances = [0.3, 0.1, 1e-2, 1e-4];
+
+%% 8. 较高秩实验：两类、每类10x10配对
+settings.study_rank = 25;
+
+%% 9. 环境恢复
+settings.auto_setup = true;
+settings.run_checks = true;
+settings.mingw_root = 'D:\mingw81';
+settings.tensorlab_root = '';
+settings.lbfgsb_root = '';
 %% ======================== 用户配置区结束 ========================
 
 experiment_root = fileparts(mfilename('fullpath'));
