@@ -15,12 +15,12 @@ signature_before=r4a_source_signature(root);
 report=check_plans(root);
 
 old=fileread(target);
-pattern='\bstudy_plan\s*=\s*r4a_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
+pattern='(?<!\w)study_plan\s*=\s*r4a_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
 replacement='study_plan = r4u_study_plan(settings,experiment_root);';
 hits=regexp(old,pattern);
 backup='';
 if isempty(hits)
-    installed='\bstudy_plan\s*=\s*r4u_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
+    installed='(?<!\w)study_plan\s*=\s*r4u_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
     assert(numel(regexp(old,installed))==1,'R4U:InstallLauncher', ...
         'Expected one study planner call. No launcher changes were made.');
     changed=false;
