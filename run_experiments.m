@@ -142,7 +142,7 @@ settings.auto_setup = u_flag(settings.auto_setup,'auto_setup');
 % It runs one requested stage only; variant selection stays manual.
 % The current paper workflow omits median; its old opt-in route is retained.
 if ~strcmpi(settings.study_stage,'manual')
-    study_plan = r4a_study_plan(settings,experiment_root);
+    study_plan = r4u_study_plan(settings,experiment_root);
     if any(strcmp(action,{'new','resume'})) && ~strcmpi(settings.study_stage,'median')
         selected_bases = study_plan.required_bases;
         u_prepare_environment(settings,selected_bases,experiment_root);
