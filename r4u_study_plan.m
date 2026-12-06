@@ -4,11 +4,16 @@ function plan = r4u_study_plan(s,root)
 % Per-case supplementary results have a separate selection namespace; the
 % original screen bank, R5 protocol, numerical kernels and source checks stay
 % unchanged. This function only builds configuration; it runs no solver.
+% Explicit false study_inner_safeguard/study_rank25_safeguard selects an
+% unchecked supplementary stage in its own output directory.
 if nargin<2 || isempty(root), root=fileparts(mfilename('fullpath')); end
 stage=lower(char(value(s,'study_stage','screen')));
 raw=value(s,'study_methods_by_case',struct());
 empty_mapping=isempty(raw) || (isstruct(raw) && isscalar(raw) && isempty(fieldnames(raw)));
+unchecked=unchecked_requested(s,stage);
 if strcmp(stage,'screen') || empty_mapping
+    assert(~unchecked,'R4U:UncheckedCaseMethods', ...
+        'Unchecked supplementary stages require complete study_methods_by_case lists.');
     plan=legacy_plan(s,root);
     return;
 end
@@ -70,10 +75,80 @@ for k=1:numel(plan.jobs)
     cfg.method_specs=method_specs(methods);
     job.cfg=cfg; plan.jobs(k)=job;
 end
+if unchecked, plan=unchecked_supplement(plan); end
 plan=refresh_counts(plan);
 plan.planner_extension=struct('schema','case_method_selection_v1', ...
     'source_file','r4u_study_plan.m', ...
     'source_sha256',rr2_file_sha256([mfilename('fullpath'),'.m']));
+end
+
+function yes=unchecked_requested(s,stage)
+yes=false;
+if strcmp(stage,'inner')
+    field='study_inner_safeguard';
+elseif strcmp(stage,'rank25')
+    field='study_rank25_safeguard';
+else
+    return;
+end
+enabled=value(s,field,true);
+assert(isscalar(enabled) && (islogical(enabled) || ...
+    (isnumeric(enabled) && isreal(enabled) && isfinite(enabled) && ...
+    any(enabled==[0 1]))),'R4U:SupplementSafeguard', ...
+    '%s must be scalar true or false.',field);
+yes=~logical(enabled);
+end
+
+function plan=unchecked_supplement(plan)
+% Preserve the parent R5 protocol while isolating the unchecked job policy.
+previous_stage=plan.stage_directory;
+if strcmp(plan.stage,'inner')
+    plan.stage_directory=fullfile(plan.root_directory,'04_inner_off');
+    for k=1:numel(plan.jobs)
+        job=plan.jobs(k); cfg=job.cfg;
+        cfg.halpern_safeguard=false;
+        cfg.output_dir=relocate(cfg.output_dir,previous_stage,plan.stage_directory,false);
+        % The original screen contains the same unchecked default-tolerance
+        % runs. Never reuse guarded default-tolerance solver results here.
+        job.reuse_dir=''; job.reuse_methods={}; job.dependency='';
+        if cfg.inner_tolerance==plan.protocol.inner_tolerance
+            job.reuse_dir=job.source_dir;
+            job.reuse_methods=cfg.methods;
+        end
+        cfg.source_class_dir=job.source_dir;
+        cfg.share_source_instances=~isempty(job.source_dir);
+        job.cfg=r4a_options(cfg);
+        plan.jobs(k)=refresh_job_key(job);
+    end
+elseif strcmp(plan.stage,'rank25')
+    plan.stage_directory=fullfile(plan.root_directory,'05_rank25_off');
+    % One original on-template per case supplies the correct R25 data and
+    % solver settings; the new off-only job owns its generated input bank.
+    keep=arrayfun(@(job)logical(job.cfg.halpern_safeguard),plan.jobs);
+    assert(sum(keep)==numel(unique([plan.jobs.case_id])), ...
+        'R4U:UncheckedRankTemplate','Expected one guarded high-rank template per selected case.');
+    jobs=plan.jobs(keep);
+    for k=1:numel(jobs)
+        job=jobs(k); cfg=job.cfg;
+        cfg.halpern_safeguard=false;
+        cfg.output_dir=fullfile(plan.stage_directory,cfg.study_case_tag);
+        cfg.source_class_dir=''; cfg.share_source_instances=false;
+        job.source_dir=''; job.reuse_dir=''; job.reuse_methods={}; job.dependency='';
+        job.cfg=r4a_options(cfg);
+        jobs(k)=refresh_job_key(job);
+    end
+    plan.jobs=jobs;
+else
+    error('R4U:UncheckedStage','Unchecked supplementary policy only supports inner and rank25.');
+end
+plan.unchecked_supplement=true;
+end
+
+function job=refresh_job_key(job)
+cfg=job.cfg;
+delta=strrep(strrep(sprintf('%.12g',cfg.inner_tolerance),'.','p'),'-','m');
+job.key=sprintf('%s_q%d_inner%s_guard%d', ...
+    cfg.suite,cfg.check_interval,delta,cfg.halpern_safeguard);
 end
 
 function [mapping,ids,halpern]=normalize_mapping(raw)

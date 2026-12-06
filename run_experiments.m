@@ -1,6 +1,6 @@
 %% 统一实验入口：本轮两类noisy dense补充实验
 % 放在仓库根目录，与requirements.m及r4u_*文件同级。
-% 原screen已完成；本次按safeguard -> inner -> rank25依次运行。
+% 原screen提供R5输入；本次默认从无检查的inner实验开始，再运行rank25。
 % 只在下面唯一的用户配置区修改参数，保存后点击Run或在命令行运行run_experiments。
 % 完整操作说明见CASE_METHOD_SELECTION_zh.md。
 % 本文件位于计算源码签名范围之外，修改配置不会更改原数值求解器签名。
@@ -9,9 +9,9 @@
 %% ======================== 用户配置区开始 ========================
 settings = struct();
 
-%% 1. 当前补充实验：依次运行 safeguard -> inner -> rank25
+%% 1. 当前补充实验：inner -> rank25；safeguard可单独运行或续跑
 % 每完成一个阶段，只修改下一行的阶段名，保存后再次运行本文件。
-settings.study_stage = 'safeguard';
+settings.study_stage = 'inner';
 settings.action = 'new';             % 中断续跑：resume；只分析：analyze；只预览：plan
 
 %% 2. 原 screen 数据来源与本次结果名称
@@ -63,9 +63,12 @@ settings.max_total_iters = [];
 settings.gn_delta = [];
 
 %% 6. 保护检查与分析
-settings.check_interval = 5;
-settings.study_q_values = 5;
-% safeguard和inner自动开启q=5检查；rank25依次运行check-on/check-off。
+settings.check_interval = 5;             % 保留原协议；这不是关闭检查的开关
+settings.study_q_values = 5;              % 仅safeguard阶段使用的周期列表
+settings.study_inner_safeguard = false;   % false：inner各阈值全部不做保护检查
+settings.study_rank25_safeguard = false;  % false：R25仅运行不做检查的版本
+% safeguard阶段始终开启检查；上面两个开关不改变它。
+% inner开关true恢复原带检查实验；rank25开关true恢复原on/off成对实验。
 % KKT在每个实际迭代点检查，和是否开启safeguard分开。
 settings.gap_fraction = 1e-4;
 settings.recovery_threshold = 1e-8;
@@ -110,6 +113,10 @@ if ~strcmpi(settings.study_stage,'manual')
         if settings.run_checks && ~isempty(study_plan.jobs)
             checks = u_checks(selected_bases,study_plan.jobs(1).cfg);
             checks.study = r4a_check_study(); assert(checks.study.passed);
+            if isfield(study_plan,'unchecked_supplement') && study_plan.unchecked_supplement
+                checks.supplement_guards = r4u_check_supplement_guards(experiment_root);
+                assert(checks.supplement_guards.passed);
+            end
             checks.budget_endpoint = r4a_check_budget_endpoint();
             assert(checks.budget_endpoint.passed);
             checks.protocol_analysis = r4a_check_protocol_analysis();

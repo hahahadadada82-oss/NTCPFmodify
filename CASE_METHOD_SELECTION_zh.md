@@ -1,127 +1,131 @@
-# 两类 noisy dense 补充实验：整理后的完整入口
+# 两类 noisy dense 补充实验：显式关闭 inner 和 R25 的保护检查
 
-本轮仅运行 C02（低共线性 0.2、有噪声）和 C04（高共线性 0.95、有噪声），顺序为 **safeguard → inner → rank25**。原 screen 已完成时不需要重跑；main 不是这三个阶段的前置依赖。
+本轮名单保持不变：C02用AHALS-HFB-E-BF、AHALS-HFB-R-AF、AHALS-HFA-E-BF、AHALS；C04用AHALS-HA-R-AF、AHALS-HFB-E-AF、HER。
 
-## 1. 一次更新，后续只改阶段
+## 1. 更新与设置
 
-将本更新包解压到仓库根目录，覆盖同名文件，与 requirements.m 保持同级：
+更新包中的文件放在仓库根目录，与requirements.m同级。包内run_experiments.m已设置为stage='inner'、action='new'，并包含：
 
-- run_experiments.m：已经整理好的完整入口，默认 stage=safeguard、action=new。
-- r4u_study_plan.m、r4u_run_study.m、r4u_run_class1.m：上一版按类别选方法的适配文件，本包中的内容与上一版一致。
+```matlab
+%% 6. 保护检查与分析
+settings.check_interval = 5;
+settings.study_q_values = 5;
+settings.study_inner_safeguard = false;
+settings.study_rank25_safeguard = false;
+settings.gap_fraction = 1e-4;
+settings.recovery_threshold = 1e-8;
+```
 
-可以先备份本机旧的 run_experiments.m。此次直接使用包内完整文件，不再把若干配置段追加到旧配置后面。
+前两个参数继续保留为5。它们控制检查周期，不能用来关闭检查，且保持原screen协议有助于严格复用旧结果。后两个布尔开关是本次新增的阶段设置，必须更新planner等文件后才生效。
 
-MATLAB 命令窗口运行：
+| 设置 | 作用 |
+|---|---|
+| study_inner_safeguard=false | inner阶段所有阈值关闭外层保护检查 |
+| study_inner_safeguard=true | 恢复原带检查的inner实验 |
+| study_rank25_safeguard=false | R25只运行一次无检查版本，不先跑带检查版本 |
+| study_rank25_safeguard=true | 恢复原R25 check-on/check-off成对实验 |
+| study_stage='safeguard' | 仍运行带检查实验，不受上面两个开关影响 |
+| run_checks=true | 启动前正确性/配置自检，不是迭代中的safeguard开关 |
+
+未填写两个新开关的旧配置保留旧行为。显式false用于当前study_methods_by_case逐类完整名单流程。不要把check_interval改成0或Inf；配置仍要求它为正整数。
+
+关闭的是我们方法的外层接受检查。每个实际迭代点的共同KKT停机检测保留，AHALS内层与HER原算法保持原实现。
+
+## 2. 先运行无检查的 inner tolerance 实验
+
+在run_experiments.m文件中保持：
+
+```matlab
+settings.study_stage = 'inner';
+settings.action = 'new';
+settings.study_case_ids = [2, 4];
+settings.study_inner_cases = [2, 4];
+settings.study_inner_datasets = 5;
+settings.study_inner_starts = 5;
+settings.study_inner_tolerances = [0.3, 0.1, 1e-2, 1e-4];
+settings.study_inner_safeguard = false;
+```
+
+保存文件，在MATLAB命令窗口运行：
 
 ```matlab
 cd('E:\tensor_ALS\tensor_ALS_code\code_for_review\NTCPFmodify-reviewer4-revision-20261130');
 run_experiments
 ```
 
-auto_setup=true 会自动调用 requirements 恢复所需环境。该完整文件已经调用 r4u 适配入口，不需要再运行安装脚本。
+auto_setup=true会自动调用requirements恢复环境。设置要改在文件中；脚本开头会重建settings，因此不能先在命令窗口设置再运行脚本。
 
-## 2. 已整理的固定配置
+该阶段只使用原screen前5个instance、每个前5个初值，全部方法在同一对数据/初值上比较。0.1档保留，但改为复用原screen的无检查结果：
 
-| 项目 | 值 |
-|---|---|
-| 原 screen study | paper_revision_6classes_seed1_t600_noise3_3 |
-| 本次结果选择名 | noisy_dense_methods_v1 |
-| 类别 / inner 类别 | 都是 [2,4]，各只赋值一次 |
-| C02 方法 | AHALS-HFB-E-BF、AHALS-HFB-R-AF、AHALS-HFA-E-BF、AHALS |
-| C04 方法 | AHALS-HA-R-AF、AHALS-HFB-E-AF、HER |
-| 尺寸 | 200×200×200 |
-| 主协议秩 / 高秩阶段 | rank=5 / study_rank=25 |
-| 噪声 | half-normal；加性、乘性阶段参数均为3 |
-| 共享输入 | seed=1；主实验每类10个instance×10个初值 |
-| 每次预算 | max_iters=1000；max_time=600秒 |
-| 外层停机 | 正则化目标的KKT阈值1e-6，每个实际迭代点检查 |
-| 主协议内层参数 | inner_iters=500；inner_tolerance=0.1 |
-| 检查周期 | q=5 |
-| 灵敏性参数 | [0.3,0.1,1e-2,1e-4]，4档；每类5×5配对 |
+- C02复用原screen对应4种方法的0.1结果。
+- C04复用原screen对应3种方法的0.1结果。
+- 其余3档使用相同保存输入，重新运行无检查方法。
+- 共700条结果记录、525次新增求解。
 
-原 study_name、seed、噪声定义、预算等与父 screen 保持一致。study_include_hc=true 只保持原23方法screen协议；逐类补充实验仍严格使用4种/3种方法。
+这里不再复用safeguard中的0.1结果，因为其检查策略不同。全局inner_tolerance仍为0.1，扫描值由study_inner_tolerances控制。inner只要求它使用的前5×5源配对完整，不要求源C04第9、10个instance完成。
 
-每个设置在用户配置区只保留一次。后续在文件中修改 stage/action，不是在命令行先改 settings 后再运行脚本。
+## 3. 再运行无检查的 R=25 实验
 
-## 3. 第一步：safeguard
-
-默认已配置：
-
-```matlab
-settings.study_stage = 'safeguard';
-settings.action = 'new';
-```
-
-保存文件后运行 run_experiments。
-
-- 读取原 C02/C04 screen 保存的实际张量和初始因子。
-- C02复用AHALS，新增3种Halpern的check-on运行；C04复用HER，新增2种Halpern的check-on运行。
-- 两类均采用q=5，与原screen相同方法的check-off结果配对比较。
-- 在原结果完整且通过配置/源码/环境一致性检查时，共700条记录、500次新增求解。
-
-该阶段统计实际检查、拒绝/回退次数、耗时，以及on/off终点质量差异。是否能得出“回退很少”，应依据结果。
-
-## 4. 第二步：inner tolerance
-
-第一步完成后，只将文件顶部阶段改为：
-
-```matlab
-settings.study_stage = 'inner';
-settings.action = 'new';
-```
-
-保存，再运行 run_experiments。无需再改其余设置。
-
-- 仅C02/C04，各保留自己的4种/3种名单。
-- 使用原screen前5个instance、每个前5个初值；R5、q=5、check-on。
-- 扫描[0.3,0.1,1e-2,1e-4]四档；0.1档复用第一步的safeguard结果。
-- 共700条记录、525次新增求解。
-
-全局inner_tolerance仍为0.1；扫描由study_inner_tolerances决定。本版保留用户最新的4档，没有另加1这一档。
-
-如确实要将灵敏性实验扩大到每类10×10，只改study_inner_datasets和study_inner_starts为10；四档对应2800条记录、2100次新增求解。
-
-## 5. 第三步：R=25
-
-第二步完成后，只将阶段改为：
+inner完成后，只切换阶段并保持新开关：
 
 ```matlab
 settings.study_stage = 'rank25';
 settings.action = 'new';
+settings.study_rank25_safeguard = false;
 ```
 
-保存，再运行 run_experiments。保持rank=5和study_rank=25不变：前者记录父screen主协议，后者决定本阶段实际求解R25。
+其余参数不变，保存后再次运行run_experiments。
 
-- 每类新生成R25张量，10个instance×10个初值。
-- 每类先运行check-on，再运行check-off；on/off使用相同的实际张量和初值。
-- C02的off复用AHALS，只重新运行3种Halpern；C04的off复用HER，只重新运行2种Halpern。
-- 共1400条记录、1200次新增求解。
+该阶段每类生成新的R25张量与共享初值，10个instance×10个初值。C02四种方法运行400次，C04三种方法运行300次，共700次新求解；只运行无检查版本，没有check-on任务或对它的依赖。
 
-## 6. 输出位置与续跑
+两个秩字段继续保持：
 
-所有补充实验保存在：
+```matlab
+settings.rank = 5;        % 父screen主协议
+settings.study_rank = 25; % 本阶段实际秩
+```
+
+## 4. 结果目录与续跑
+
+父study和本次选择名不变：
+
+```matlab
+settings.study_name = 'paper_revision_6classes_seed1_t600_noise3_3';
+settings.study_selection_name = 'noisy_dense_methods_v1';
+```
+
+新结果位于：
 
 ```text
-仓库/allatonce/results/selected/noisy_dense_methods_v1/
+allatonce/results/selected/noisy_dense_methods_v1/04_inner_off/
+allatonce/results/selected/noisy_dense_methods_v1/05_rank25_off/
 ```
 
-| 阶段 | 子目录 |
-|---|---|
-| safeguard | 02_safeguard/q005/C02_dense_low_noisy_R5/ 和 C04_dense_high_noisy_R5/ |
-| safeguard配对对比 | comparisons/guard_q005_vs_screen/ |
-| inner | 04_inner/delta_0p3/、delta_0p1/、delta_0p01/、delta_0p0001/，各自再分C02/C04 |
-| R25 check-on | 05_rank25/on_q005/，各自再分C02/C04的R25目录 |
-| R25 check-off | 05_rank25/off/，各自再分C02/C04的R25目录 |
-| 阶段按类汇总 | 各阶段/by_case/C02/summary/、C04/summary/ |
+各目录再分C02/C04；inner还按delta分目录。新目录与原04_inner、05_rank25分开，避免把on/off混入同一份灵敏性统计，已有safeguard结果保留。
 
-τ图、终点原目标值分布、因子恢复分布按类别分别生成。C04没有单独选择AHALS，因此原paired_acceleration_summary.csv中相对AHALS的速度比可能为NaN/无配对；这不影响C04与HER的图形比较。
+R25的rank_comparison_summary.csv使用可用的父screen R5无检查摘要，只保留本类选定方法，并与当前R25无检查摘要对照；不会自动加入R5带检查摘要。缺失的父screen摘要不会触发额外求解。
 
-中断续跑：保持当前stage及其它参数，只改settings.action='resume'。只重新分析：保持当前stage，改为'analyze'。预览任务：改为'plan'，不运行求解器。
+中断后保持同一阶段、参数和方法名单，把action改为'resume'。只分析用'analyze'；只预览计划用'plan'。
 
-main是可选的结果整理阶段：在safeguard之后，将所选方法的screen check-off结果复用到03_main并重新分析；不新增求解。当前这三组补充实验可以直接跳过main。
+实际求解日志应包含：
 
-## 本次修改与验证
+```text
+guard=0 q=5
+Halpern acceptance: always (unchecked); KKT at every actual iterate.
+```
 
-本次只整理run_experiments.m的说明和用户配置区，并更新本说明。原配置区之后的执行函数保持一致，三个r4u文件、数值求解器、数据生成、KKT、safeguard、签名校验以及旧结果均未修改。
+guard=0表明外层检查关闭；q=5只是保留的配置值。无检查结果的safeguard统计显示0 actual guarded runs属于正常情况。
 
-交付前核对每个配置字段只赋值一次，核对三阶段输入/复用关系，并做MATLAB静态语法检查。开发环境无MATLAB，未执行正式实验。
+## 5. 结果解释
+
+某一组R5、inner_tolerance=0.1实验中零回退，支持报告该设置下全部已执行检查通过。它不能直接证明其他inner_tolerance或R25也必然没有回退。
+
+本次两个false设置明确选择无检查的数值实验。继续报告共同KKT成功率、预算内终点原目标值和有噪声情况下的因子恢复分布。原检查点收敛结论仍对应带保护的算法。
+
+## 6. 修改与验证
+
+修改根目录r4u_study_plan.m、r4u_run_study.m、run_experiments.m及本说明；新增根目录r4u_check_supplement_guards.m。原r4u_run_class1.m、AHALS/HER数值源码、生成器、KKT、原签名函数和旧结果未修改。
+
+run_checks=true时会在正式求解前执行无求解器的配置检查：核对false是否成为always、方法/预算/输入配对、0.1复用源、R25仅一次运行、父R5协议和输出隔离。
+
+开发环境完成静态MATLAB语法检查和代码审查，但没有MATLAB，未运行正式求解器。配置检查在用户MATLAB中执行。

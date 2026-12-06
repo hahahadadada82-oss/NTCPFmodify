@@ -253,6 +253,8 @@ directory=fullfile(plan.root_directory,'02_safeguard', ...
 end
 
 function compare_available_pairs(plan)
+% An unchecked-only rank study generates its own inputs; it has no on arm.
+if unchecked_rank_study(plan), return; end
 if exist('r4a_compare_guarded','file')~=2, return; end
 for k=1:numel(plan.jobs)
     cfg=plan.jobs(k).cfg; on=''; off=''; destination='';
@@ -323,8 +325,17 @@ for k=1:numel(ids)
     current.jobs=plan.jobs([plan.jobs.case_id]==id);
     current.cfgs={current.jobs.cfg}; current.case_ids=id;
     current.stage_directory=fullfile(plan.stage_directory,'by_case',sprintf('C%02d',id));
-    reports{k}=r4a_study_analyze(current);
+    analysis_plan=current;
+    if unchecked_rank_study(current)
+        % Preserve generic profiles/tables, but bypass the legacy rank helper
+        % that also appends R5 guarded results from 02_safeguard.
+        analysis_plan.stage='rank25_unchecked';
+    end
+    reports{k}=r4a_study_analyze(analysis_plan);
     source=reports{k}.directory;
+    if unchecked_rank_study(current)
+        reports{k}.rank_comparison=unchecked_rank_comparison(current,source);
+    end
     for f=1:numel(names)
         filename=fullfile(source,names{f});
         if ~isfile(filename), continue; end
@@ -359,5 +370,152 @@ report=struct('directory',destination,'case_ids',ids,'by_case',{reports}, ...
     'profile_policy','Each class has its own exact method list; no heterogeneous cross-class performance profile is pooled.');
 save(fullfile(destination,'selected_study_analysis.mat'),'report','-v7');
 fprintf('[selected study summary] %s\n',destination);
+end
+
+function yes=unchecked_rank_study(plan)
+yes=strcmp(plan.stage,'rank25') && isfield(plan,'unchecked_supplement') && ...
+    isequal(plan.unchecked_supplement,true);
+end
+
+function report=unchecked_rank_comparison(plan,destination)
+% Use the matching unchecked R5 screen summaries only. This is a read-only
+% comparison of existing analyses; missing source summaries are not solved.
+assert(numel(plan.jobs)==1,'R4U:RankSummaryCases', ...
+    'Unchecked rank comparison must receive one case at a time.');
+cfg=plan.jobs(1).cfg;
+assert(~cfg.halpern_safeguard && isempty(cfg.source_class_dir), ...
+    'R4U:RankSummaryMode','An unchecked-only rank job must generate its own inputs.');
+rank5_tag=regexprep(cfg.study_case_tag,'_R[0-9]+$', ...
+    sprintf('_R%d',plan.protocol.rank));
+source=fullfile(plan.parent_study_directory,'01_screen',rank5_tag);
+report=struct('source_directory',source,'source_status','missing_manifest', ...
+    'source_error','','rank5_rows',0,'current_rank_rows',0, ...
+    'rank5_planned_runs_per_method',NaN,'rank5_observed_runs',[], ...
+    'policy','Compare selected methods at R5 and the current rank, both unchecked; no guarded R5 rows are appended.');
+current_file=fullfile(destination,'all_cases_quality_summary.csv');
+combined=table();
+if isfile(current_file)
+    combined=readtable(current_file,'TextType','string');
+    if ~isempty(combined)
+        assert(all(combined.study_rank==cfg.cases.rank) && ...
+            all(combined.study_case_id==cfg.study_case_id) && ...
+            all(ismember(lower(string(combined.study_guarded)),["0","false"])) && ...
+            all(ismember(string(combined.method),string(cfg.methods))), ...
+            'R4U:RankSummaryMode','Current rank summary has another case, rank, guard policy or method.');
+    end
+    report.current_rank_rows=height(combined);
+end
+manifest=fullfile(source,'manifest.mat');
+if isfile(manifest)
+    try
+    saved=load(manifest,'cfg','source_signature','engine_signature');
+    validate_rank_source(saved,cfg,plan);
+    summary_file=fullfile(source,'quality_summary.csv');
+    if isfile(summary_file)
+        original=readtable(summary_file,'TextType','string');
+        if ~isempty(original)
+            assert(ismember('method',original.Properties.VariableNames), ...
+                'R4U:RankSummarySource','R5 source summary lacks method identities.');
+            original=original(ismember(string(original.method),string(cfg.methods)),:);
+            original=label_rank_summary(original,saved.cfg);
+            report.rank5_rows=height(original);
+            report.rank5_planned_runs_per_method=saved.cfg.datasets*saved.cfg.starts;
+            if ismember('runs',original.Properties.VariableNames)
+                report.rank5_observed_runs=original.runs;
+            end
+            if isempty(combined), combined=original;
+            elseif ~isempty(original), combined=[combined;original]; end
+        end
+        report.source_status='available';
+        if report.rank5_rows<numel(cfg.methods) || ...
+                any(report.rank5_observed_runs<report.rank5_planned_runs_per_method)
+            report.source_status='partial_summary';
+            warning('R4U:RankSummaryPartial', ...
+                'R5 summary is partial (%d/%d selected methods; observed runs %s). Available rows retain their actual counts: %s', ...
+                report.rank5_rows,numel(cfg.methods),mat2str(report.rank5_observed_runs.'),summary_file);
+        end
+    else
+        report.source_status='missing_summary';
+        warning('R4U:RankSummaryMissing', ...
+            'No R5 quality summary at %s. Run r4a_analyze on the source directory to generate it; no solver rerun is needed.',summary_file);
+    end
+    catch exception
+        % An unavailable/incompatible R5 comparison must not invalidate a
+        % completed R25 run. Keep only the verified current-rank summary.
+        report.source_status='unavailable_or_incompatible';
+        report.source_error=[exception.identifier,': ',exception.message];
+        report.rank5_rows=0; report.rank5_observed_runs=[];
+        if ~isempty(combined), combined=combined(combined.study_rank==cfg.cases.rank,:); end
+        warning('R4U:RankSummarySkipped', ...
+            'R5 comparison was skipped; current-rank results are retained. %s',report.source_error);
+    end
+else
+    warning('R4U:RankSummaryMissing','No R5 source manifest at %s; reporting available current-rank results only.',manifest);
+end
+if ~isempty(combined)
+    writetable(combined,fullfile(destination,'rank_comparison_summary.csv'));
+end
+save(fullfile(destination,'unchecked_rank_comparison.mat'),'report','-v7');
+end
+
+function validate_rank_source(saved,cfg,plan)
+assert(all(isfield(saved,{'cfg','source_signature','engine_signature'})), ...
+    'R4U:RankSummarySource','R5 source manifest lacks its configuration or implementation identity.');
+old=saved.cfg;
+assert(isfield(old,'halpern_safeguard') && ~old.halpern_safeguard && ...
+    old.study_case_id==cfg.study_case_id && old.cases.rank==plan.protocol.rank && ...
+    all(ismember(cfg.methods,old.methods)), ...
+    'R4U:RankSummarySource','R5 source must contain the selected methods in the matching unchecked screen case.');
+fields={'xi','normalize_data','seed','max_iters','max_time','stop_tolerance', ...
+    'kkt_target','stopping_rule','inner_iters','inner_tolerance','check_interval', ...
+    'datasets','starts','lbfgs_memory','cg_max_iters','cg_tol','max_total_iters'};
+for k=1:numel(fields)
+    name=fields{k};
+    assert(isfield(old,name) && isfield(cfg,name) && isequaln(old.(name),cfg.(name)), ...
+        'R4U:RankSummaryProtocol','R5/R25 comparison setting differs: %s.',name);
+end
+assert(isequaln(setting(old,'gn_delta',[]),setting(cfg,'gn_delta',[])), ...
+    'R4U:RankSummaryProtocol','R5/R25 GN initial trust radius differs.');
+fields={'dims','kind','collinearity','zero_fraction','noise_levels','noise_distribution'};
+for k=1:numel(fields)
+    name=fields{k};
+    assert(isfield(old.cases,name) && isfield(cfg.cases,name) && ...
+        isequaln(old.cases.(name),cfg.cases.(name)), ...
+        'R4U:RankSummaryProtocol','R5/R25 tensor setting differs: %s.',name);
+end
+assert(strcmp(r4_collinearity_mode(old.cases),r4_collinearity_mode(cfg.cases)), ...
+    'R4U:RankSummaryProtocol','R5/R25 column-cosine definitions differ.');
+current_manifest=fullfile(cfg.output_dir,'manifest.mat');
+if ~isfile(current_manifest), return; end
+current=load(current_manifest,'source_signature','engine_signature');
+assert(all(isfield(current,{'source_signature','engine_signature'})) && ...
+    strcmp(saved.source_signature,current.source_signature), ...
+    'R4U:RankSummarySource','R5/R25 numerical source identities differ.');
+fields={'matlab_version','platform'};
+for k=1:numel(fields)
+    name=fields{k};
+    assert(isfield(saved.engine_signature,name) && isfield(current.engine_signature,name) && ...
+        isequaln(saved.engine_signature.(name),current.engine_signature.(name)), ...
+        'R4U:RankSummaryEnvironment','R5/R25 environment differs: %s.',name);
+end
+for k=1:numel(cfg.methods)
+    spec=r4a_method_spec(cfg.methods{k}); engine='';
+    if strcmp(spec.base_method,'GN'), engine='GN'; end
+    if strcmp(spec.base_method,'L-BFGS-B'), engine='LBFGSB'; end
+    if isempty(engine), continue; end
+    assert(isfield(saved.engine_signature,engine) && isfield(current.engine_signature,engine) && ...
+        isequaln(saved.engine_signature.(engine),current.engine_signature.(engine)), ...
+        'R4U:RankSummaryEngine','R5/R25 %s engine identities differ.',spec.base_method);
+end
+end
+
+function tab=label_rank_summary(tab,cfg)
+n=height(tab);
+tab.study_case_id=repmat(cfg.study_case_id,n,1);
+tab.study_case_tag=repmat(string(cfg.study_case_tag),n,1);
+tab.study_rank=repmat(cfg.cases.rank,n,1);
+tab.study_inner_tolerance=repmat(cfg.inner_tolerance,n,1);
+tab.study_guarded=repmat(cfg.halpern_safeguard,n,1);
+tab.study_check_interval=repmat(cfg.check_interval,n,1);
 end
 
