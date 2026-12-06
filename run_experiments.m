@@ -21,6 +21,8 @@ settings.study_name = 'paper_revision_6classes_v1'; % 同一套实验保持不�
 settings.study_root = '';             % 结果父目录；默认 allatonce/results/studies，再追加 study_name
 settings.study_selected_methods = {}; % 先看 screen 的 tau，再手动填 2--3 个完整 AHALS-H 方法名
 % 示例（仅示例，不会自动采用）：{'AHALS-HFA-N-BF','AHALS-HFB-E-BF','AHALS-HA-R-AF'}
+settings.study_methods_by_case = struct(); % 可填C02/C04等完整方法名单；非空时不自动补基线
+settings.study_selection_name = '';   % 逐类方法实验的独立结果名；留空时由协议和名单生成
 settings.study_include_hc = true;      % screen 中 HC 只保留一个代表；总计 23 种配置
 settings.study_case_ids = [];         % [] 为本阶段所有类别；也可写 [1 3] 分批运行
 settings.study_noisy_levels = [100*0.1^2/(1+0.1^2), 0]; % 单阶段相对噪声幅度 0.1
@@ -155,7 +157,7 @@ if ~strcmpi(settings.study_stage,'manual')
             assert(checks.protocol_analysis.passed);
         end
     end
-    study_report = r4a_run_study(settings,experiment_root,study_plan);
+    study_report = r4u_run_study(settings,experiment_root,study_plan);
     return;
 end
 

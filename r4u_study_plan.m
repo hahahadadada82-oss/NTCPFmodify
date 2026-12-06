@@ -1,19 +1,158 @@
 function plan = r4u_study_plan(s,root)
-%R4U_STUDY_PLAN Extend explicit high-rank case selection at the launcher layer.
-% Default plans and all other stages use r4a_study_plan unchanged. Explicit
-% rank25 requests containing C01/C02 reuse its case builder at study_rank.
-% Only experiment configuration is assembled here; numerical kernels, source
-% signatures, saved manifests and all execution/reuse checks stay unchanged.
+%R4U_STUDY_PLAN Exact per-case method lists at the editable launcher layer.
+% Without study_methods_by_case, and for screen, preserve the original plan.
+% Per-case supplementary results have a separate selection namespace; the
+% original screen bank, R5 protocol, numerical kernels and source checks stay
+% unchanged. This function only builds configuration; it runs no solver.
 if nargin<2 || isempty(root), root=fileparts(mfilename('fullpath')); end
+stage=lower(char(value(s,'study_stage','screen')));
+raw=value(s,'study_methods_by_case',struct());
+empty_mapping=isempty(raw) || (isstruct(raw) && isscalar(raw) && isempty(fieldnames(raw)));
+if strcmp(stage,'screen') || empty_mapping
+    plan=legacy_plan(s,root);
+    return;
+end
+assert(any(strcmp(stage,{'safeguard','main','inner','rank25'})), ...
+    'R4U:CaseMethodStage','Per-case method lists support safeguard, main, inner and rank25.');
+r4a_setup();
+[mapping,available_ids,halpern]=normalize_mapping(raw);
+requested=value(s,'study_case_ids',[]);
+if isempty(requested), requested=available_ids; end
+validateattributes(requested,{'numeric'}, ...
+    {'real','finite','vector','integer','>=',1,'<=',6},mfilename,'study_case_ids');
+requested=unique(reshape(requested,1,[]),'stable');
+assert(all(ismember(requested,available_ids)),'R4U:CaseMethodsMissing', ...
+    'Every requested study_case_ids entry needs its own complete C01..C06 method list.');
+
+% The legacy builder supplies all scientific settings and stage dependencies.
+% Its temporary H choice only constructs templates; filtering below is exact.
+temporary=s; temporary.study_case_ids=requested;
+temporary.study_selected_methods=halpern;
+if isempty(halpern), temporary.study_selected_methods={'AHALS-HFA-N-BF'}; end
+plan=legacy_plan(temporary,root);
+parent=plan.root_directory;
+name=value(s,'study_selection_name','');
+assert((ischar(name) && (isrow(name) || isempty(name))) || ...
+    (isstring(name) && isscalar(name)),'R4U:SelectionName', ...
+    'study_selection_name must be one character vector or string scalar.');
+name=char(name);
+if isempty(name)
+    identity=struct('parent_study_name',plan.study_name, ...
+        'parent_study_directory',strrep(parent,'\','/'), ...
+        'protocol',orderfields(plan.protocol),'methods_by_case',mapping);
+    digest=text_sha256(jsonencode(identity));
+    name=['case_methods_',digest(1:12)];
+end
+assert(~isempty(regexp(name,'^[A-Za-z0-9][A-Za-z0-9_-]*$','once')), ...
+    'R4U:SelectionName','study_selection_name must contain only letters, digits, underscore or hyphen.');
+destination=fullfile(root,'allatonce','results','selected',name);
+plan.parent_study_directory=parent;
+plan.root_directory=destination;
+plan.stage_directory=relocate(plan.stage_directory,parent,destination,false);
+plan.schema='reviewer4_case_method_study_v1';
+plan.selection_name=name;
+plan.methods_by_case=mapping;
+plan.selected_methods=halpern;
+plan.selection_policy='Exact ordered per-case method lists; no automatic baseline insertion.';
+plan.profile_policy='Per-case profiles only; distinct method lists are never pooled.';
+
+for k=1:numel(plan.jobs)
+    job=plan.jobs(k); cfg=job.cfg;
+    methods=mapping.(sprintf('C%02d',job.case_id));
+    job.source_dir=relocate(job.source_dir,parent,destination,true);
+    job.reuse_dir=relocate(job.reuse_dir,parent,destination,true);
+    job.reuse_methods=methods(ismember(methods,job.reuse_methods));
+    cfg.methods=methods;
+    cfg.output_dir=relocate(cfg.output_dir,parent,destination,false);
+    cfg.source_class_dir=job.source_dir;
+    cfg.share_source_instances=~isempty(job.source_dir);
+    cfg=r4a_options(cfg);
+    cfg.method_specs=method_specs(methods);
+    job.cfg=cfg; plan.jobs(k)=job;
+end
+plan=refresh_counts(plan);
+plan.planner_extension=struct('schema','case_method_selection_v1', ...
+    'source_file','r4u_study_plan.m', ...
+    'source_sha256',rr2_file_sha256([mfilename('fullpath'),'.m']));
+end
+
+function [mapping,ids,halpern]=normalize_mapping(raw)
+assert(isstruct(raw) && isscalar(raw),'R4U:CaseMethods', ...
+    'study_methods_by_case must be a scalar structure with C01..C06 fields.');
+names=sort(fieldnames(raw)); mapping=struct(); ids=zeros(1,numel(names)); halpern={};
+controls={'AHALS','HER','GN','L-BFGS-B'};
+for k=1:numel(names)
+    key=names{k};
+    assert(~isempty(regexp(key,'^C0[1-6]$','once')),'R4U:CaseMethods', ...
+        'Use C01..C06 as study_methods_by_case field names.');
+    methods=raw.(key);
+    if ischar(methods) || isstring(methods), methods=cellstr(methods); end
+    assert(iscell(methods) && ~isempty(methods),'R4U:CaseMethods', ...
+        'Every declared case needs a nonempty complete method list.');
+    methods=reshape(methods,1,[]);
+    for j=1:numel(methods)
+        spec=r4a_method_spec(methods{j});
+        assert((spec.is_halpern && strcmp(spec.base_method,'AHALS')) || ...
+            (~spec.is_halpern && any(strcmp(spec.id,controls))), ...
+            'R4U:CaseMethods','Use AHALS-Halpern variants or the supported standalone baselines.');
+        methods{j}=spec.id;
+        if spec.is_halpern, halpern{end+1}=spec.id; end %#ok<AGROW>
+    end
+    mapping.(key)=unique(methods,'stable'); ids(k)=str2double(key(2:end));
+end
+halpern=unique(halpern,'stable');
+end
+
+function target=relocate(path,parent,destination,keep_screen)
+target=path; if isempty(path), return; end
+prefix=[parent,filesep];
+assert(startsWith(path,prefix),'R4U:SelectionPath', ...
+    'The legacy stage path is outside its recorded parent study: %s',path);
+relative=path(numel(prefix)+1:end);
+if keep_screen && startsWith(relative,['01_screen',filesep]), return; end
+target=fullfile(destination,relative);
+end
+
+function specs=method_specs(methods)
+specs=repmat(r4a_method_spec(methods{1}),1,numel(methods));
+for k=1:numel(specs), specs(k)=r4a_method_spec(methods{k}); end
+end
+
+function plan=refresh_counts(plan)
+plan.cfgs={plan.jobs.cfg}; plan.nominal_result_count=0; plan.planned_solver_runs=0;
+bases={};
+for k=1:numel(plan.jobs)
+    job=plan.jobs(k); cfg=job.cfg; pairs=cfg.datasets*cfg.starts;
+    plan.nominal_result_count=plan.nominal_result_count+pairs*numel(cfg.methods);
+    plan.planned_solver_runs=plan.planned_solver_runs+ ...
+        pairs*(numel(cfg.methods)-numel(job.reuse_methods));
+    for j=1:numel(cfg.method_specs)
+        bases{end+1}=cfg.method_specs(j).base_method; %#ok<AGROW>
+    end
+end
+plan.required_bases=unique(bases,'stable');
+plan.nominal_cap_hours=plan.planned_solver_runs*plan.protocol.max_time/3600;
+end
+
+function result=text_sha256(text)
+digest=java.security.MessageDigest.getInstance('SHA-256');
+bytes=unicode2native(text,'UTF-8'); digest.update(typecast(uint8(bytes(:)),'int8'));
+raw=typecast(digest.digest(),'uint8');
+result=lower(reshape(dec2hex(raw,2).',1,[]));
+end
+
+function result=value(s,name,fallback)
+result=fallback; if isfield(s,name), result=s.(name); end
+end
+
+function plan=legacy_plan(s,root)
+% Preserve the pre-existing planner and explicit C01/C02 rank extension.
 if ~isfield(s,'study_stage') || ~strcmpi(s.study_stage,'rank25') || ...
         ~isfield(s,'study_case_ids') || isempty(s.study_case_ids) || ...
         ~any(ismember(s.study_case_ids(:),[1 2]))
     plan=r4a_study_plan(s,root);
     return;
 end
-
-% The original high-rank plan supplies the R5 parent protocol and the exact
-% on/off task layout. Never freeze a temporary rank25 screen protocol.
 template_settings=s; template_settings.study_case_ids=[];
 plan=r4a_study_plan(template_settings,root);
 on_template=plan.jobs(1); off_template=plan.jobs(2);

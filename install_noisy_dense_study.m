@@ -1,34 +1,47 @@
 function report = install_noisy_dense_study()
-%INSTALL_NOISY_DENSE_STUDY Patch only the planner call in the existing launcher.
-% Put this function and r4u_study_plan.m beside run_experiments.m, then call
-% install_noisy_dense_study once. User configuration is preserved verbatim.
-% Planning checks do not generate tensors, compile MEX, or run any solver.
+%INSTALL_NOISY_DENSE_STUDY Preserve settings while installing study adapters.
+% Put all r4u_* update files beside this installer and run_experiments.m.
+% Only planner/executor calls change; no tensor data or solver runs are made.
 root=fileparts(mfilename('fullpath'));
 target=fullfile(root,'run_experiments.m');
-assert(isfile(target) && isfile(fullfile(root,'r4u_study_plan.m')), ...
-    'R4U:InstallLocation','Put both update functions beside run_experiments.m.');
+required={'r4u_study_plan.m','r4u_run_study.m','r4u_run_class1.m'};
+assert(isfile(target),'R4U:InstallLocation','Put this installer beside run_experiments.m.');
+for k=1:numel(required)
+    assert(isfile(fullfile(root,required{k})),'R4U:InstallLocation', ...
+        'Missing update file beside run_experiments.m: %s',required{k});
+end
 addpath(root,'-begin');
 addpath(fullfile(root,'revision'),'-begin');
 addpath(fullfile(root,'allatonce'),'-begin');
 r4a_setup();
 signature_before=r4a_source_signature(root);
 report=check_plans(root);
+report.case_methods=check_case_methods(root);
 
-old=fileread(target);
-pattern='(?<!\w)study_plan\s*=\s*r4a_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
-replacement='study_plan = r4u_study_plan(settings,experiment_root);';
-hits=regexp(old,pattern);
-backup='';
-if isempty(hits)
-    installed='(?<!\w)study_plan\s*=\s*r4u_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;';
-    assert(numel(regexp(old,installed))==1,'R4U:InstallLauncher', ...
-        'Expected one study planner call. No launcher changes were made.');
-    changed=false;
-else
-    assert(numel(hits)==1,'R4U:InstallLauncher', ...
-        'Found multiple planner calls. No launcher changes were made.');
-    updated=regexprep(old,pattern,replacement);
-    backup=[target,'.before_noisy_dense_',datestr(now,'yyyymmdd_HHMMSS_FFF'),'.bak'];
+old=fileread(target); updated=old;
+patterns={ ...
+    '(?<!\w)study_plan\s*=\s*r4a_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;', ...
+    '(?<!\w)study_report\s*=\s*r4a_run_study\s*\(\s*settings\s*,\s*experiment_root\s*,\s*study_plan\s*\)\s*;'};
+installed={ ...
+    '(?<!\w)study_plan\s*=\s*r4u_study_plan\s*\(\s*settings\s*,\s*experiment_root\s*\)\s*;', ...
+    '(?<!\w)study_report\s*=\s*r4u_run_study\s*\(\s*settings\s*,\s*experiment_root\s*,\s*study_plan\s*\)\s*;'};
+replacements={ ...
+    'study_plan = r4u_study_plan(settings,experiment_root);', ...
+    'study_report = r4u_run_study(settings,experiment_root,study_plan);'};
+for k=1:numel(patterns)
+    hits=regexp(updated,patterns{k});
+    if isempty(hits)
+        assert(numel(regexp(updated,installed{k}))==1,'R4U:InstallLauncher', ...
+            'Expected one planner/executor call. No launcher changes were made.');
+    else
+        assert(numel(hits)==1,'R4U:InstallLauncher', ...
+            'Found multiple planner/executor calls. No launcher changes were made.');
+        updated=regexprep(updated,patterns{k},replacements{k});
+    end
+end
+backup=''; changed=~strcmp(old,updated);
+if changed
+    backup=[target,'.before_case_methods_',datestr(now,'yyyymmdd_HHMMSS_FFF'),'.bak'];
     assert(~isfile(backup),'R4U:InstallBackup','Backup already exists: %s',backup);
     [ok,message]=copyfile(target,backup);
     assert(ok,'R4U:InstallBackup','Cannot preserve launcher backup: %s',message);
@@ -39,18 +52,17 @@ else
         'The launcher changed during installation. No replacement was made.');
     [ok,message]=movefile(temporary,target,'f');
     assert(ok,'R4U:InstallWrite','Cannot replace launcher: %s',message);
-    changed=true;
 end
 signature_after=r4a_source_signature(root);
 assert(strcmp(signature_before,signature_after),'R4U:InstallSourceChanged', ...
     'Computational sources changed during installation; no historical manifest was altered.');
 report.installed=true; report.launcher_changed=changed;
 report.backup=backup; report.source_signature_unchanged=true;
-fprintf('Noisy-dense study selection is ready: C02 + C04.\n');
-fprintf('Planner checks passed; no tensor data or solver run was created.\n');
+fprintf('Noisy-dense study adapters are ready, including exact per-case method lists.\n');
+fprintf('Planning checks passed; no tensor data or solver run was created.\n');
 fprintf('Existing settings and computational source signature were preserved.\n');
 if changed, fprintf('Launcher backup: %s\n',backup); end
-fprintf('Edit settings in run_experiments.m: safeguard -> inner -> rank25.\n');
+fprintf('Set study_methods_by_case.C02/C04 in run_experiments.m.\n');
 end
 
 function report=check_plans(root)
@@ -112,6 +124,78 @@ report=struct('passed',true,'case_ids',[2 4],'rank25_jobs',4, ...
     'native_solvers_executed',false);
 end
 
+function report=check_case_methods(root)
+temporary=tempname;
+[~,selection_name]=fileparts(tempname);
+methods=struct();
+methods.C02={'AHALS-HFB-E-BF','AHALS-HFB-R-AF','AHALS-HFA-E-BF','AHALS'};
+methods.C04={'AHALS-HA-R-AF','AHALS-HFB-E-AF','HER'};
+s=struct('study_stage','safeguard','study_name','case_methods_install_check', ...
+    'study_root',temporary,'dims',[200 200 200],'rank',5,'study_rank',25, ...
+    'datasets',10,'starts',10,'seed',1,'max_time',600, ...
+    'study_noisy_levels',[3 3],'study_noise_distribution','gaussian', ...
+    'study_selected_methods',{{}},'study_methods_by_case',methods, ...
+    'study_selection_name',selection_name,'study_case_ids',[2 4], ...
+    'study_inner_cases',[2 4],'study_inner_datasets',5,'study_inner_starts',5);
+stages={'safeguard','inner','rank25'};
+records=[700 875 1400]; fresh=[500 700 1200];
+all_plans=cell(size(stages));
+for k=1:numel(stages)
+    s.study_stage=stages{k}; p=r4u_study_plan(s,root); all_plans{k}=p;
+    assert(isequal(p.case_ids,[2 4]) && p.protocol.rank==5 && ...
+        p.nominal_result_count==records(k) && p.planned_solver_runs==fresh(k), ...
+        'R4U:CaseMethodCounts','Per-case methods must drive job counts and the R5 protocol.');
+    assert(isequal(p.methods_by_case,methods) && ...
+        ~strcmp(p.root_directory,p.parent_study_directory), ...
+        'R4U:CaseMethodSelection','Record exact per-case lists in separate selected outputs.');
+    assert(all(ismember(p.required_bases,{'AHALS','HER'})), ...
+        'R4U:CaseMethodEngines','No external solver should be required for these lists.');
+    for j=1:numel(p.jobs)
+        job=p.jobs(j); cfg=job.cfg; label=sprintf('C%02d',job.case_id);
+        expected=methods.(label);
+        assert(isequal(cfg.methods,expected) && ...
+            isequal({cfg.method_specs.id},expected), ...
+            'R4U:CaseMethodExact','Do not add, drop or reorder requested methods.');
+        assert(all(ismember(job.reuse_methods,expected)), ...
+            'R4U:CaseMethodReuse','Only requested methods may be reused.');
+        assert(strcmp(cfg.source_class_dir,job.source_dir), ...
+            'R4U:CaseMethodSource','Job and solver input paths must agree.');
+        if job.case_id==4
+            assert(~any(strcmp(cfg.methods,'AHALS')) && numel(cfg.methods)==3, ...
+                'R4U:CaseMethodBaseline','C04 must not silently add AHALS.');
+        end
+        if strcmp(stages{k},'safeguard')
+            control={'AHALS'}; if job.case_id==4, control={'HER'}; end
+            assert(isequal(job.reuse_methods,control) && ...
+                startsWith(job.source_dir,fullfile(p.parent_study_directory,'01_screen')), ...
+                'R4U:CaseMethodGuard','Reuse only the requested original-screen control.');
+        elseif strcmp(stages{k},'inner') && cfg.inner_tolerance==.1
+            assert(isequal(job.reuse_methods,expected) && ...
+                startsWith(job.reuse_dir,fullfile(p.root_directory,'02_safeguard')), ...
+                'R4U:CaseMethodInner','Default inner tolerance must reuse selected guarded runs.');
+        elseif strcmp(stages{k},'rank25')
+            assert(cfg.cases.rank==25,'R4U:CaseMethodRank','High-rank jobs must use R25.');
+            if ~cfg.halpern_safeguard
+                on=p.jobs(j-1);
+                control={'AHALS'}; if job.case_id==4, control={'HER'}; end
+                assert(strcmp(job.source_dir,on.cfg.output_dir) && ...
+                    strcmp(job.reuse_dir,on.cfg.output_dir) && ...
+                    isequal(job.reuse_methods,control), ...
+                    'R4U:CaseMethodRankReuse','R25 off must reuse matching on inputs and one control.');
+            end
+        end
+    end
+end
+assert(strcmp(all_plans{1}.root_directory,all_plans{2}.root_directory) && ...
+    strcmp(all_plans{1}.root_directory,all_plans{3}.root_directory), ...
+    'R4U:CaseMethodRoot','All three stages must use one frozen selection directory.');
+assert(~isfolder(temporary) && ~isfolder(all_plans{1}.root_directory), ...
+    'R4U:CaseMethodReadOnly','Planning must not create experiment directories.');
+report=struct('passed',true,'low_methods',4,'high_methods',3, ...
+    'record_counts',records,'planned_new_solver_runs',fresh, ...
+    'native_solvers_executed',false);
+end
+
 function write_utf8(filename,content)
 [fid,message]=fopen(filename,'w','n','UTF-8');
 assert(fid>=0,'R4U:InstallWrite','Cannot write launcher: %s',message);
@@ -122,3 +206,4 @@ end
 function remove_temporary(filename)
 if isfile(filename), delete(filename); end
 end
+
