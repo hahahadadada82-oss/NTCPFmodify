@@ -1,8 +1,9 @@
-%% REQUIREMENTS: 重启 MATLAB 后恢复环境；run_experiments 也会自动调用。
-% 所有实验参数与依赖路径均可在 run_experiments.m 中填写。
-% 独立调用 requirements 默认准备 AHALS/HER/GN/L-BFGS-B 全部依赖。
-% 统一入口通过 requirements_selected_bases 只准备实际选用的引擎。
-% 不下载工具包、不启动正式实验；有效 MEX 复用，缺失/过期才编译。
+%% REQUIREMENTS: restore the MATLAB environment after restarting a session.
+% Set experiment options and dependency paths in run_experiments.m; its
+% auto_setup option calls this script for the selected engines only.
+% Calling requirements directly prepares AHALS/HER/GN/L-BFGS-B by default.
+% No packages are downloaded and no experiments are started. Valid MEX
+% binaries are reused; missing or outdated interfaces are built as needed.
 if ~exist('mingw_root','var') || isempty(mingw_root), mingw_root='D:\mingw81'; end
 if ~exist('lbfgsb_root','var') || isempty(lbfgsb_root), lbfgsb_root=''; end
 if ~exist('tensorlab_root','var') || isempty(tensorlab_root), tensorlab_root=''; end
@@ -122,11 +123,12 @@ for requirements_i=1:numel(requirements_show)
     assert(~isempty(requirements_resolved),'R4:EntryPoint','Missing %s from the current project path.',requirements_name);
     fprintf('  %-22s %s\n',requirements_name,requirements_resolved);
 end
-fprintf(['\n环境恢复完成。以后只需修改 run_experiments.m 的配置区并运行该文件。\n', ...
-    'auto_setup=true 会按所选方法自动恢复路径和准备接口。\n', ...
-    '论文六类流程：study_stage=screen -> 手动选方法 -> safeguard -> main -> inner -> rank25。\n', ...
-    '本轮不画 median 曲线；完整顺序和结果文件说明见 EXPERIMENT_SEQUENCE_zh.md。\n', ...
-    'AHALS/HER-only 实验不会要求 Tensorlab、MEX 或 MinGW。\n']);
+fprintf(['\nEnvironment ready. Edit the configuration block in run_experiments.m and run that file.\n', ...
+    'auto_setup=true restores paths and interfaces for the selected methods.\n', ...
+    'See README.md for screen, explicit method selection, safeguard studies and unchecked supplements.\n', ...
+    'The synthetic paper workflow uses profiles and endpoint distributions; median plots remain optional.\n', ...
+    'Original real-data median and downstream workflows are preserved.\n', ...
+    'AHALS/HER-only experiments do not require Tensorlab, MEX or MinGW.\n']);
 
 function compiler_root = requirements_restore_mingw(requested)
 % MathWorks detects a manual MinGW installation through MW_MINGW64_LOC.

@@ -1,4 +1,4 @@
-﻿__pycache__/
+__pycache__/
 *.pyc
 .ipynb_checkpoints/
 .env
@@ -9,3 +9,9 @@ venv/
 *.mat
 revision/results/
 
+# Local editor backups and generated validation output
+*.asv
+*.mex*
+patch_backups/
+revision/validation/*_results.json
+revision/validation/*_evidence.json

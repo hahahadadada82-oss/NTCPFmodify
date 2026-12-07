@@ -1,179 +1,320 @@
-# NTCPF
+# Experiment workflow
 
-MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, with HER as a comparison method.
+This repository contains the nonnegative CP experiments for the Halpern acceleration study. The synthetic experiments have one editable launcher, `run_experiments.m`, and one environment setup script, `requirements.m`. Original real-data median plots and downstream classification scripts are retained separately.
 
-## 当前统一入口：只编辑 run_experiments.m
+This cleanup is published on `reviewer4-cleanup-20261207`. The original `reviewer4-revision-20261130` branch remains available for continuing existing batches with their recorded source versions. For new supplements in a separate checkout, point `study_root` to the original input bank as described in sections 3 and 10.
 
-当前配置为 **inner 灵敏性实验，10×10 配对，关闭 safeguard**；下一阶段 `rank25` 同样关闭。
-入口、规划和执行会核验实际任务的保护开关，防止旧规划器忽略 false 后继续计算。
-两个阶段分别输出到 `04_inner_off`、`05_rank25_off`。具体修复与调用见
-[补充实验关闭保护说明](SUPPLEMENT_UNCHECKED_FIX_zh.md)。
+## 1. Set up MATLAB
 
-专用保护机制对照仍可显式选择 `safeguard_ablation`，其完整参考下降判据与 on/off
-配对用法见 [safeguard调用说明](SAFEGUARD_REFERENCE1_zh.md)。
-
-新的六类论文流程见 [完整实验顺序与调用](EXPERIMENT_SEQUENCE_zh.md)：
-`screen` → 手动选变体 → `safeguard` → `main` → `inner` → `rank25`；
-本轮不安排 median 曲线。无噪声输出原目标值分布；有噪声另外输出因子恢复分布。
-保护阶段自动输出真实检查/拒绝率和耗时统计，派生阶段复用实际输入和兼容结果。
-
-在仓库根目录打开 [run_experiments.m](run_experiments.m)，修改顶部配置后直接运行。
-它自动调用 [requirements.m](requirements.m) 恢复所选方法的环境，Windows 编译器默认路径
-为 `D:\mingw81`；已验证可用的 MEX 会复用。依赖路径也在同一配置区填写。
+Open MATLAB with the repository root as the current folder. Run scripts from the Command Window or MATLAB Editor, rather than inside a nested function workspace.
 
 ```matlab
-run('run_experiments.m');
+cd('E:\path\to\NTCPFmodify');
+requirements
 ```
 
-统一入口支持原 AHALS/HER、全变量 GN/L-BFGS-B，以及三个基础算法各自的
-HA/HFA/HFB × N/E/R × BF/AF。manual 默认只加速 AHALS，共22个配置；
-论文 screen 加入一个HC代表，共23个。仍可手动选择三个基础算法均加速（58个）或
-仅 GN/L-BFGS-B 加速（38个）；不为HC重复计算等价配置。
-AHALS 的 ridge 列更新保持不变；内层范数比例由 `settings.inner_tolerance` 配置，默认 `0.1`。
-例如设置 `settings.inner_tolerance=0.01`，内核就按范数比例 `0.01` 判断，平方量阈值为 `1e-4`。
+`requirements` restores paths, finds the selected external solvers, and prepares missing or outdated native interfaces. It does not download packages or start experiments. Its default Windows compiler location is `D:\mingw81`, containing `bin\gcc.exe`. A working compiled interface is reused after a MATLAB restart.
 
-带保护实验使用 `halpern_safeguard=true`，接受系数 `safeguard_decrease_fraction` 默认为1；
-专用 `safeguard_ablation` 入口自动创建 off/on，实际 on 周期取 `study_q_values`。
-inner/rank25 默认不执行外层保护检查。AHALS 带保护版本保留原精确列扫描参考；
-GN/L-BFGS-B 使用带下降证书的参考点，并在原生算法非 KKT 退出后继续认证投影梯度检查点。
-所有方法每个实际迭代点均检查同一正则化 KKT 指标，终点拟合质量报告未正则化目标值。
-关闭 safeguard 可做无检查消融，但不对应检查点收敛定理。
-
-`new/resume/analyze/plan` 分别用于新实验、续跑、重新分析和查看配置。
-本轮由 KKT 时间 tau 图、终点质量分布、保护统计和灵敏性结果支撑实验结论；
-筛选后仍由作者手动选择变体。详见 [统一入口中文说明](UNIFIED_EXPERIMENTS_zh.md)
-及 [实现与验证说明](allatonce/README.md)。
-
-源码更新后使用新结果目录，保留旧结果。相同源码和配置的中断批次才使用 `resume`。
-当前发布经过静态检查；MATLAB/native 检查由作者环境中的 `run_checks=true` 执行。
-
-## 历史兼容入口：原 23 配置两阶段实验（本轮不采用 median 阶段）
-
-以下保留旧版调用供既有结果使用。本轮论文按上面的五阶段流程执行，主比较后直接进入内层灵敏性与较高秩实验。
-
-本轮全部实验代码已放在同一个仓库中。使用 `reviewer4-revision-20261130`
-分支，并阅读 [完整中文运行说明](revision/round2/README_zh.md)。
-
-- [环境与依赖路径入口](requirements.m)
-- [第一阶段：23 个配置的统一 KKT tau-plot](revision/round2/rr2_stage1_tau.m)
-- [第二阶段：手工选择方法后的 median 实验](revision/round2/rr2_stage2_median.m)
-- [复用旧 Y / X_true / initialset 的 median 调用说明](legacy_instance_median_zh.md)
-- [全部辅助脚本及详细说明](revision/round2/)
-
-在 MATLAB 中切换到仓库根目录。先打开 `requirements.m`，必要时填写
-`lbfgsb_root` 和 `tensorlab_root`，然后运行：
+The dependency paths can be set in `run_experiments.m`:
 
 ```matlab
-run('requirements.m');
-run('revision/round2/rr2_stage1_tau.m');
+settings.mingw_root = 'D:\mingw81';
+settings.tensorlab_root = '';  % Existing MATLAB path or an installation in the repository
+settings.lbfgsb_root = '';     % Existing MATLAB path or an installation in the repository
+settings.auto_setup = true;
 ```
 
-`requirements.m` 自动检测已有工具包和编译的 MEX、配置项目与依赖路径。
-已有 `lbfgsb_wrapper` 会复用；缺少 MEX 时才按脚本流程编译。
-外部包未找到时，根据提示填写安装路径。
+With `auto_setup=true`, running the launcher prepares only the engines required for the selected jobs. An AHALS/HER-only batch does not require Tensorlab, a MEX compiler, or L-BFGS-B. Calling `requirements` directly prepares all four baseline families unless `requirements_selected_bases` is supplied first.
 
-第一阶段生成总图后结束。看完图后，编辑第二阶段脚本中的
-`selected_methods`，再单独运行：
+| Dependency | Purpose | Source |
+|---|---|---|
+| L-BFGS-B-C | Original L-BFGS-B interface and the continuous-iteration hook | [Official repository](https://github.com/stephenbeckr/L-BFGS-B-C) |
+| Tensorlab | Bound-constrained inexact Gauss-Newton implementation | [Official website](https://www.tensorlab.net/), [documentation](https://www.tensorlab.net/doc/), [license](https://www.tensorlab.net/license.txt) |
+| Tensor Toolbox | Original tensor and auxiliary workflows | Included third-party files retain their notices |
+
+Tensor Toolbox and Tensorlab are different packages. The native adapter expects Tensorlab's `nlsb_gndl`, `cpdgen`, `mtkrprod`, and `mpcg` APIs. L-BFGS-B-C source commit `164463486a20a5185dd087c2636b6b278a297e4b` is the recorded upstream reference; preserve its license with an installation. External solver packages are not downloaded by this project. Legacy dependency errors that mention `revision/baselines/README.md` refer to the setup instructions now consolidated here.
+
+`settings.run_checks=true` runs the checks appropriate to the selected engines before solving. Passing structural checks is not evidence of algorithm performance on the formal instances. The cleanup was checked statically; it was not validated by executing MATLAB or compiling MEX files in the editing environment.
+
+## 2. Edit the single configuration block
+
+All options must be edited in the **USER CONFIGURATION** block of `run_experiments.m`. The script initializes `settings` itself, so setting fields in the Command Window and then running the file does not override that block.
 
 ```matlab
-run('revision/round2/rr2_stage2_median.m');
+run_experiments
 ```
 
-入口自动识别仓库路径，默认结果目录为
-`revision/results/reviewer4_kkt_ner_23_10x10_explicitN_ridgeAHALS_norm01/`。第一阶段的 19 个 Halpern 配置
-全部使用 `halpern_safeguard=false`（`check=0`）；目标值日志只用于统计，
-不控制加速点的接受。第二阶段名单默认留空，完全由作者填写。
-全部方法每个实际外层迭代使用同一个 KKT 残差阈值 1e-6 停机，median 默认继承同一规则。
-N/E/R 使用新的历史修正幅度；HC 只运行 `HC-N-BF` 一个代表，
-HA/HFA/HFB 各保留 N/E/R × BF/AF 六个配置，加四个基线，共 23 个。
-每类 10 个 instances、每实例 10 个不同初值；同一个 `(class,dataset,start)`
-的所有方法共享完全相同的张量与初始因子。所有主实验类别 `max_iters=1000`、
-`inner_tolerance=0.1`、`inner_iters=500`、KKT 容差 `1e-6`。
-十类合计 23000 次求解。共同 `max_time=60` 秒沿用上一版设置。
-MATLAB 数值实验仍需在作者的实验环境运行。
+Start with `settings.action='plan'` to print the actual cases, methods, pairing counts, safeguard policies, and output directories. Planning creates no tensor bank, solver results, or native builds. Then save the desired action in the same file and run it again.
 
-当前内层 `BCD_blkUpdt` 保留五参数调用的兼容性，新增可选第六参数传入内层阈值，仍为单输出。ridge 坐标公式的分子包含
-`-xi*V`，允许真实零边界解，`xi=0` 的零曲率平坦列保留。内层停止采用
-Gillis–Glineur A-HALS 论文 §3.2、Algorithm 3 的相邻更新**Frobenius 范数比**：
-本轮更新量不超过首轮的 `inner_tolerance` 倍时停止（包含等号）；首轮更新量为零时立即结束。
-默认比例为 `0.1`，比较平方量时使用 `0.1^2=0.01`。阈值允许在 `[0,1]` 内配置，
-并记录实际使用值；`0.01` 对应平方量阈值 `1e-4`。该参数作用于 AHALS、HER 及 AHALS-H 的
-候选子问题求解，不改变 GN 的共轭梯度容差或共同外层 KKT 阈值。源码或阈值改变后使用新的结果目录。
-`inner_iters=500` 仍为固定上限，没有照搬论文按计算成本设置的上限。
-详细定义与文献见 [当前内层规则](revision/README.md#inner-ahals-stopping-rule)。内核版本为
-`ridge_ahals_norm_update_v1`，内层停止规则为 `ahals_norm_update_ratio_v1`。
-求解、接受/回退判据及 KKT 停机针对含正则项的 `F_xi`；终点拟合质量、相对残差及
-objective-gap 质量副图使用未正则化 `f_data`。公式一致不自动构成框架收敛性认证。
+| Action | Behavior |
+|---|---|
+| `new` | Start the configured stage or a new manual batch. |
+| `resume` | Continue the same configuration and source version, retaining compatible completed runs. |
+| `analyze` | Regenerate summaries and figures from completed saved results; no solver runs. |
+| `plan` | Validate and print the configuration only. |
+| `median` | Optional manual plotting of saved trajectories, described below. |
 
-本版本使用上述 `_ridgeAHALS_norm01` 新目录，第二阶段指向同一目录。
-之前内核版本的结果保留在原目录，不能与本版本运行混写或合并。
-不要修改已有 `manifest` 或 `source_signature` 来强行续写；这次不迁移旧结果。
+The stage planner determines the cases and method lists for study stages. The manual-only fields at the end of the configuration block apply when `study_stage='manual'`; they do not replace a study stage's method grid or safeguard policy. `output_root` is also used by the dedicated safeguard ablation.
 
-## 直接复用旧 instance 运行 median
+### Current common protocol
 
-如果已有 `Y.mat`、`X_true.mat` 和 `initialset.mat`，可以使用原来的观测张量、
-真实因子和初始点，按当前 KKT / N/E/R 算法重新运行手动选定的方法。
-打开根目录 [legacy_instance_median_example.m](legacy_instance_median_example.m)，
-填写 `instance_dir`、`selected_methods` 和新的 `outdir`，然后运行：
+The configured main protocol uses tensors of size `200 x 200 x 200`, rank 5, 10 independent tensor instances, and 10 distinct starts per instance. Every method receives the same tensor and initial factors for a given `(instance,start)` pair. There are 100 paired problems per case, not 100 independently generated tensors.
+
+The shared seed is 1, the iteration cap is 1000, the time cap is 600 seconds per solver run, and the regularized KKT threshold is `1e-6`. The inner scan cap is 500 and the parent AHALS inner tolerance is `0.1`. The ridge coefficient `xi=1e-30` belongs to the optimized objective; it is not observation noise.
+
+KKT is checked at every actual iterate, whether the Halpern safeguard is enabled or disabled. `check_interval` controls acceleration acceptance checks only. Reported sums of time caps are upper-budget totals, not runtime predictions.
+
+| Case | Factor structure | Pairwise column cosine | Observation noise |
+|---|---|---:|---|
+| C01 | Dense | 0.2 | None |
+| C02 | Dense | 0.2 | Additive 3, multiplicative 3 |
+| C03 | Dense | 0.95 | None |
+| C04 | Dense | 0.95 | Additive 3, multiplicative 3 |
+| C05 | Sparse | Not controlled | None |
+| C06 | Sparse | Not controlled | Additive 3, multiplicative 3 |
+
+The sparse zero probability is `0.8`. The noisy cases use `study_noisy_levels=[3,3]` and `study_noise_distribution='half-normal'`. The two values parameterize two consecutive noise stages; they do not mean the final tensor has exactly 3% total noise. Each stage uses the multiplier `sqrt(ell/(100-ell))`, and the realized relative noise is saved with the generated instance.
+
+## 3. Screen the six cases and select variants
+
+For a complete new screening experiment, use:
 
 ```matlab
-run('requirements.m');
-run('legacy_instance_median_example.m');
+settings.study_stage = 'screen';
+settings.action = 'new';
+settings.study_case_ids = [];
+settings.study_include_hc = true;
 ```
 
-该入口独立生成 median 结果，无需先建立新版 stage-one 结果目录。
-它保留旧数据，自动从实际数组读取尺寸和秩，并使用指定的旧初始点。
-默认 `start_indices=[]` 使用文件中的全部初始点；如要使用原顺序中的前 10 个，
-设置 `start_indices=1:10`。若旧初值含负元素，默认统一取非负投影并记录改动，
-然后将同一个可行初值交给所有方法。完整参数、输出图和终点质量判读见
-[旧 instance median 说明](legacy_instance_median_zh.md)。
+The full screen contains AHALS, HER, GN, L-BFGS-B, 18 AHALS-Halpern configurations (`HA/HFA/HFB x N/E/R x BF/AF`), and one HC configuration: 23 methods in total. The Halpern screen is unchecked. The screen does not use `study_methods_by_case`; inspect its figures before choosing variants yourself.
 
-## Archived example setup (optional)
+For an interrupted screen, keep the original study identity and protocol, set `action='resume'`, and optionally restrict `study_case_ids`, for example `[5,6]` for the two sparse cases. Every requested input/run is still subject to the original resume checks.
 
-The current revision workflow uses [requirements.m](requirements.m). For the older standalone examples below, run `RunMeFirst.m` in MATLAB, or add the following directories to the MATLAB path:
+Screen results are stored under:
+
+```text
+allatonce/results/studies/<study_name>/01_screen/<case_tag>/
+```
+
+`study_root` is the parent directory containing `<study_name>`. Leave it empty for the local `allatonce/results/studies` directory. When using an original input bank from another checkout, set it to that checkout's `allatonce/results/studies`, not to an individual case folder.
+
+### Current supplementary selections
 
 ```matlab
-addpath('ncpd_algos');
-addpath('utils');
-addpath('utils_result');
+settings.study_case_ids = [2,4];
+settings.study_selection_name = 'noisy_dense_methods_v1';
+settings.study_selected_methods = {};
+settings.study_methods_by_case.C02 = { ...
+    'AHALS-HFB-E-BF','AHALS-HFB-R-AF','AHALS-HFA-E-BF','AHALS'};
+settings.study_methods_by_case.C04 = { ...
+    'AHALS-HA-R-AF','AHALS-HFB-E-AF','HER'};
 ```
 
-Some example scripts also use the included Tensor Toolbox. If needed, add `tensor_toolbox-master` to the MATLAB path.
+These are complete per-case lists. Supplementary stages do not insert other baseline controls into these lists. Cases with different method lists are analyzed separately rather than pooled into one cross-case performance profile.
 
-## Example
+The current paper workflow uses performance profiles and endpoint distributions. Synthetic median plots are optional. No median experiment is required before proceeding to the supplements.
+
+## 4. Run the safeguards as a separate experiment
+
+Two safeguard routes remain available. Both keep KKT checks at every iterate; a rejection refers to a completed safeguard decision, not to all intermediate accelerated steps.
+
+### Selected guarded runs
 
 ```matlab
-Y = rand(20,20,20);
-R = 5;
-opt.U = rand(20,R);
-opt.V = rand(20,R);
-opt.W = rand(20,R);
-opt.itermax = 100;
-opt.inneritermax = 100;
-opt.stepmethod = 'HFB';
-opt.modify = 'E';
-opt.projchoose = 'BF';
-opt.xi = 1e-30;
-opt.check_interval = 5;
-
-[check_record,U,V,W,out] = HalpernBCD(Y,R,1,opt);
-[U_her,V_her,W_her,out_her] = herBCD(Y,R,opt);
+settings.study_stage = 'safeguard';
+settings.action = 'new';
+settings.study_q_values = 5;
+settings.safeguard_decrease_fraction = 1;
 ```
 
-`HalpernBCD` accepts a dense third-order tensor `Y`. Set `check=1` to enable the periodic safeguard or `check=0` to disable it. The HER implementation is provided in `herBCD.m`.
+This stage uses the selected methods on the saved screen inputs, with guarded acceptance for the Halpern variants. At the parent check interval, it requires reuse of the selected baseline records and therefore requires matching screen source signatures, configuration, and complete baseline records. It has no source-mismatch fallback. For a cleaned checkout using an older screen input bank, use the fresh paired `safeguard_ablation` route below. Results are under `allatonce/results/selected/<selection_name>/02_safeguard/q005/<case_tag>/`.
 
-The included Tensor Toolbox is distributed with its own license and attribution files in `tensor_toolbox-master/`.
+### Fresh paired OFF/ON ablation
 
-# Reviewer 4 revision
+Use this route when measuring safeguard overhead and behavior with newly timed OFF and ON runs:
 
-The new revision entry point is [`revision/README.md`](revision/README.md).
-It documents the ridge-consistent AHALS block update with the paper's norm-update stopping rule, the N/E/R mechanism with a new gamma definition, common per-iterate
-KKT stopping, cached objectives and gradients, two all-at-once baselines,
-reproducible paired experiments, and manuscript replacement material.
+```matlab
+settings.study_stage = 'safeguard_ablation';
+settings.action = 'new';
+settings.study_ablation_name = 'ref1_q5_q10';
+settings.study_ablation_datasets = 3;
+settings.study_ablation_starts = 3;
+settings.study_q_values = [5,10];
+settings.safeguard_decrease_fraction = 1;
+```
 
-The existing `test_*.m` and plotting scripts below are archived experiments.
-Their old gamma definitions and stopping protocols must not be relabelled as current results.
-Use `r4_config`, `run_reviewer4`, and `r4_analyze` for the new experiment suite.
-MATLAB/MEX integration and new benchmark results still require execution in
-the author's MATLAB environment; the revision includes explicit smoke checks.
+The ablation selects only the AHALS-Halpern methods from each case list. It imports the exact screen tensors and initial factors, then computes one fresh unchecked arm and a fresh guarded arm for each requested interval. It does not copy old solver timings. Only the requested intervals are scheduled. Increase the independent ablation counts to 10 and 10 for the complete paired bank, using a new ablation name when changing a frozen configuration.
 
+The comparison requires the full reference decrease: the accepted accelerated candidate must have objective no larger than the reference point. With `safeguard_decrease_fraction=1`, there is no half-decrease relaxation.
+
+Results are under `allatonce/results/safeguard_ablation/<selection_name>/<ablation_name>/`. Read `guard_ablation_summary.csv` and `guard_ablation_by_run.csv` for the paired OFF/ON comparison. Use the per-arm `safeguard_summary.csv` and `safeguard_by_run.csv` for actual completed checks and rejections. Evaluate rejection rates together with KKT success, paired time comparisons, and endpoint quality; a low rejection rate alone does not establish global acceleration or convergence of an unchecked variant.
+
+### Optional historical `main` stage
+
+`study_stage='main'` creates a selected unchecked main comparison. This route requires the corresponding selected guarded results and performs strict solver-result reuse checks. It is not needed to reuse already completed screen figures, and it is not a prerequisite for the unchecked inner or rank-25 supplements below.
+
+## 5. Run the unchecked inner-tolerance supplement
+
+Keep the parent protocol and case selections, then use:
+
+```matlab
+settings.study_stage = 'inner';
+settings.action = 'new';
+settings.study_inner_cases = [2,4];
+settings.study_inner_datasets = 10;
+settings.study_inner_starts = 10;
+settings.study_inner_tolerances = [0.3,1e-2,1e-4];
+settings.study_inner_safeguard = false;
+settings.inner_tolerance = 0.1;
+```
+
+The inner-specific counts control this stage independently. This schedules six jobs: two cases at three new tolerances. The existing screen results and figures supply the `0.1` reference; it is deliberately absent from the new sweep, so the launcher neither reruns nor copies that tolerance's solver results.
+
+The other tolerances use the exact saved screen tensors and starts. The planner prints `guard=0`, and execution verifies that every job is unchecked. Outputs go to `allatonce/results/selected/<selection_name>/04_inner_off/delta_<value>/<case_tag>/`.
+
+For interruption recovery with the same checkout and configuration, set `action='resume'`. A completed compatible `0.3` job is retained. An accidental partial `0.1` destination is excluded from the requested-tolerance summary when `0.1` is absent from the list. No deletion of original screen figures is needed.
+
+The stage summary describes the three requested tolerances. To present all four tolerances in the paper, use the original screen `0.1` results alongside these supplemental results. An overlaid time-ratio profile must use the same comparison method set and paired problems at every tolerance; simply hiding extra curves from a 23-method profile does not recompute its normalization.
+
+## 6. Run the unchecked rank-25 supplement
+
+After the inner supplement, change the stage and keep its unchecked switch:
+
+```matlab
+settings.study_stage = 'rank25';
+settings.action = 'new';
+settings.study_case_ids = [2,4];
+settings.rank = 5;
+settings.study_rank = 25;
+settings.study_rank25_safeguard = false;
+settings.datasets = 10;
+settings.starts = 10;
+```
+
+`rank=5` remains the parent screening protocol. Only `study_rank` changes the supplemental tensor rank. This stage generates new rank-25 tensors and shared initial factors; it does not reinterpret rank-5 data as rank 25. There is one unchecked job per selected case and no guarded-arm prerequisite. Results go to `allatonce/results/selected/<selection_name>/05_rank25_off/<case_tag>/`.
+
+## 7. Read results or regenerate figures
+
+The saved class directory contains `manifest.mat`, `instances/`, `initials/`, and `runs/`. Keep these together for exact pairing, further analysis, and compatible resume operations. Analysis refreshes its generated figures and tables; deleting existing PDFs first is unnecessary. It does not delete completed solver records.
+
+| File | Main interpretation |
+|---|---|
+| `all_methods_kkt_profile.pdf` | Time-ratio performance profile for attaining the common regularized KKT threshold. |
+| `all_methods_objective_distribution.pdf` | Distribution of the unregularized objective at the last eligible in-budget point. |
+| `all_methods_factor_recovery_distribution.pdf` | Saved in-budget factor recovery diagnostics where true factors are available. |
+| `time_to_kkt_target.csv` | Per-pair time to the common KKT target. |
+| `endpoint_distribution_by_run.csv` | Individual endpoint observations underlying the distribution figures. |
+| `endpoint_distribution_summary.csv` | Summaries of those endpoint observations. |
+| `quality_by_run.csv`, `quality_summary.csv` | Timing, success, fitting and other available quality diagnostics. |
+| `safeguard_summary.csv`, `safeguard_by_run.csv` | Completed safeguard checks, rejection counts and associated timing. |
+| `analysis_coverage.mat` | Actual paired coverage of the saved batch. |
+
+For a problem pair `p` and method `s`, the KKT profile uses the ratio of its time to target to the fastest successful selected method's time on that same pair. The vertical axis counts the fraction of paired problems with ratio at most `tau`; failed target attainments remain failures. This is not the fraction of runs completed before an absolute wall-clock time. Objective and factor distributions provide separate information about attained solution quality.
+
+To analyze one saved class without launching solvers, edit:
+
+```matlab
+settings.study_stage = 'manual';
+settings.action = 'analyze';
+settings.existing_dir = 'E:\path\to\saved\C02_dense_low_noisy_R5';
+```
+
+The manifest supplies its configuration; newly edited numerical parameters are ignored. Analysis uses completed saved records, and the coverage information must be checked when a batch is incomplete. The launcher restores project analysis paths without building native interfaces in this mode. For an entire existing study stage, keep the original stage configuration and set `action='analyze'` instead.
+
+## 8. Optional manual experiments and saved median plots
+
+Use `study_stage='manual'` for experiments outside the six-case protocol. The optional manual section includes `factor_type`, `collinearity`, noise parameters, source/output folders, and method selection. Common dimensions, rank, sample counts, budgets, and solver settings remain in the earlier sections.
+
+```matlab
+settings.study_stage = 'manual';
+settings.action = 'new';
+settings.factor_type = 'dense';
+settings.collinearity_mode = 'pairwise';
+settings.collinearity = [0.2,0.95];
+settings.noise_levels = [3,3];
+settings.halpern_safeguard = false;
+settings.method_mode = 'grid';
+settings.base_methods = {'AHALS'};
+settings.standalone_methods = {'HER','GN','L-BFGS-B'};
+settings.steps = {'HA','HFA','HFB'};
+settings.modifications = {'N','E','R'};
+settings.projections = {'BF','AF'};
+```
+
+This grid contains 22 methods, without HC. To include HC manually, add it to `steps`; it is represented once for each base. For an explicit list, use `method_mode='custom'` and edit `custom_methods`; missing unaccelerated base controls are inserted automatically. Optional all-at-once acceleration can be selected by placing `GN` or `L-BFGS-B` in `base_methods`. The paper's default screen uses these two solvers as standalone baselines.
+
+Leave `new_output_dir` and `source_class_dir` empty for a collinearity list. A nonempty `source_class_dir` must be a compatible saved class containing a manifest and paired inputs; it is not a folder containing only historical `Y.mat` and `initialset.mat` files. Manual `resume` uses `existing_dir` and its saved manifest.
+
+For optional synthetic median plots from saved trajectories:
+
+```matlab
+settings.study_stage = 'manual';
+settings.action = 'median';
+settings.existing_dir = 'E:\path\to\saved\class_directory';
+settings.median_methods = {'AHALS','AHALS-HFB-E-BF','HER'};
+settings.median_dataset = 1;
+settings.median_axis = 'time';
+settings.median_output_dir = '';
+```
+
+Every selected method must exist in that manifest. This route plots saved data without rerunning solvers. It chooses an actual median-endpoint run from the starts of one fixed tensor and retains its recorded stopping range. It is separate from the original real-data median routines below.
+
+## 9. Original real-data median and downstream workflows
+
+The original scripts and their dependencies are preserved, including their existing comments, saved conventions, and any local data paths. Cleanup does not translate or revise those protected files. `ncpd_algos/test_realdata.m`, `test_forplot_realdata.m`, and `main.m` are archived workspace templates; some retain older function signatures and expect preloaded variables. They are not advertised as fresh end-to-end commands in this workflow.
+
+For already prepared original result structs, the retained real-data plot entry is:
+
+```matlab
+% Load actual prepared structs r1, r2 and r3 from your saved results first.
+% Required fields include f, mf_iter, f_t, mf_t and t.
+median_plot_real(r1,r2,r3,14,{'Method 1','Method 2','Method 3'});
+```
+
+Run original setup scripts such as `RunMeFirst` before loading saved workspace variables, because the archived setup clears the workspace. The original plot's scaling, export naming and preprocessing conventions remain unchanged. `test_for_classification_task.m` retains its original COIL-20 path and classifier protocol. `plot_for_classification_task.m` contains archived numerical observations; it does not automatically recompute classification results from a new decomposition batch.
+
+### Prepared observed tensors and COIL-20
+
+The retained `revision/round2` workflow supports prepared observed tensors separately. A `.mat` input must contain numeric `Y` and a `metadata` struct with `dataset_name`, `preprocessing`, and `objective_space`. Optional labels must match the third tensor mode. Real neuronal/Enron preprocessing is not synthesized by the driver. The tracked `dataset/high_dim_image.mat` and `emails.csv` entries use Git LFS; obtain the corresponding LFS content before using those data files.
+
+For the existing COIL-20 route, provide the actual 1440 processed PNG images, each `128 x 128`, with 20 object labels and 72 views per object:
+
+```matlab
+rr2_prepare_coil20(image_dir,prepared_file);
+options = struct('methods',{{'HER','HFA-E-BF','HFB-E-BF'}}, ...
+    'starts',20,'max_time',600,'max_iters',1000, ...
+    'inner_tolerance',0.1,'stop_tolerance',1e-6, ...
+    'halpern_safeguard',false);
+real_dir = rr2_run_observed(prepared_file,20,'legacy-paper',observed_out,options);
+rr2_plot_accuracy(real_dir);
+classification = rr2_classify_coil20(real_dir);
+```
+
+Set `image_dir`, `prepared_file`, and `observed_out` to the actual local paths before calling these functions. The prepared filename must be new. This retained interface uses its original method IDs, such as `HFA-E-BF`, without the newer `AHALS-` prefix. Its classification requires MATLAB functions `cvpartition`, `templateSVM`, `fitcecoc`, and `boxplot`. It uses paired transductive CP features and fixed linear-SVM training fractions of 0.7 and 0.3, writing `coil20_classification_by_trial.csv`, `coil20_classification.mat`, and `coil20_classification.pdf`.
+
+Historical standalone `Y.mat`, `X_true.mat`, and `initialset.mat` archives remain supported by `legacy_instance_median_example.m` and `rr2_run_legacy_median`. That route reruns the chosen methods on the imported data; it is not a plot-only substitute for already saved scalar trajectories.
+
+## 10. Continue existing runs without mixing source versions
+
+Keep the original checkout for batches already in progress. Resume those batches there with the source version and settings that produced their manifests. The cleaned checkout has a different recorded source identity; copying its files over an active batch can trigger the source-signature protection even when an edit appears cosmetic. Do not bypass that protection or replace saved signatures.
+
+Existing completed figures remain usable. Read-only analysis can use the compatible saved result schema without recomputing solvers. New supplements can import the original tensors and initial factors by pointing `study_root` to the original study parent, while writing to the cleaned checkout's separate result directory. Solver-result reuse is stricter than input reuse and requires matching provenance. The existing `inner_tolerance=0.1` figures need neither a new solver run nor a copied result bank.
+
+For fair elapsed-time comparisons, run timing batches under comparable machine load. Preserve the saved budgets, KKT threshold, tensor bank, starts, and method set when reporting paired comparisons.
+
+## Code attribution
+
+The following source files contain original attribution comments crediting **Andersen Man Shun Ang**:
+
+- `ncpd_algos/BCD_blkUpdt.m`
+- `ncpd_algos/dim_norm_mode.m`
+- `ncpd_algos/ini_her.m`
+- `utils/objfun.m`
+- `utils/objfun_regu.m`
+- `utils/tensorForm.m`
+- `utils/unfold3mode.m`
+- `utils_result/getChop.m`
+- `utils_result/getMin.m`
+- `utils_result/getResult.m`
+
+The included third-party Tensor Toolbox retains its own copyright and license notices.

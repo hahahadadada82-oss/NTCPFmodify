@@ -1,27 +1,28 @@
-%% 统一实验入口：inner 与 rank25 均关闭 safeguard
-% 放在仓库根目录，与requirements.m及r4u_*文件同级。
-% inner复用原screen实际输入；rank25生成新的R25输入。两个阶段均为unchecked。
-% 只在下面唯一的用户配置区修改参数，保存后点击Run或在命令行运行run_experiments。
-% 本次修复说明见SUPPLEMENT_UNCHECKED_FIX_zh.md；专用保护消融仍可选择safeguard_ablation。
-% 本文件位于计算源码签名范围之外，修改配置不会更改原数值求解器签名。
-% 规划后先核对每个实际job的开关；未落实false的旧规划器不能启动求解器。
+%% Unified experiment launcher: unchecked inner-tolerance and rank-25 studies
+% Keep this file at the repository root beside requirements.m and r4u_*.
+% Edit the single configuration block below, save, and run this script.
+% See README.md for setup, stage selection, existing-result analysis and
+% optional median plots. Original real-data/downstream workflows are retained.
+% This launcher is outside the numerical source signature; configuration
+% edits do not change that signature. Solver files are checked separately.
+% Use action='plan' to inspect actual jobs before starting an experiment.
 
-%% ======================== 用户配置区开始 ========================
+%% ======================== USER CONFIGURATION START ========================
 settings = struct();
 
-%% 1. 当前补充实验：先inner，再将阶段名改为rank25；两者都不做保护检查
+%% 1. Current supplement: inner, then rank25; both run without safeguard checks
 settings.study_stage = 'inner';
-settings.action = 'new';             % 中断续跑：resume；只分析：analyze；只预览：plan
+settings.action = 'new';             % new / resume / analyze / plan; manual also supports median
 
-%% 2. 原 screen 数据来源与本次结果名称
+%% 2. Original screen input bank and supplementary result namespace
 settings.study_name = 'paper_revision_6classes_seed1_t600_noise3_3';
-settings.study_root = '';            % 原screen的studies父目录；复制到新代码目录时指向旧仓库的该目录
+settings.study_root = '';            % Parent of study_name; empty uses this repository's studies folder
 settings.study_selection_name = 'noisy_dense_methods_v1';
-settings.study_case_ids = [2, 4];     % 仅C02低共线性有噪声、C04高共线性有噪声
-settings.study_include_hc = true;     % 保持原23方法screen协议；不向下方名单添加HC
-settings.study_selected_methods = {}; % 本次采用下面的逐类完整名单
+settings.study_case_ids = [2, 4];     % Noisy dense low/high collinearity; [] selects all screen cases
+settings.study_include_hc = true;     % Retain the 23-method parent screen protocol
+settings.study_selected_methods = {}; % Use the complete per-case lists below for supplements
 
-%% 3. 各类别的完整方法名单
+%% 3. Complete per-case method lists; screen uses its own full method grid
 settings.study_methods_by_case = struct();
 
 settings.study_methods_by_case.C02 = { ...
@@ -35,10 +36,10 @@ settings.study_methods_by_case.C04 = { ...
     'AHALS-HFB-E-AF', ...
     'HER'};
 
-%% 4. 张量、观测噪声与共享初值
+%% 4. Tensor dimensions, observation noise and paired initializations
 settings.dims = [200, 200, 200];
-settings.rank = 5;                   % 始终保留原R5主协议；R25使用第8节study_rank
-settings.zero_fraction = 0.8;        % 保留父study协议中的稀疏参数
+settings.rank = 5;                   % Parent protocol rank; the rank25 stage uses study_rank below
+settings.zero_fraction = 0.8;        % Retain the parent study's sparse-factor setting
 settings.datasets = 10;
 settings.starts = 10;
 settings.seed = 1;
@@ -46,56 +47,94 @@ settings.study_noisy_levels = [3, 3];
 settings.study_noise_distribution = 'half-normal';
 settings.xi = 1e-30;
 settings.normalize_data = false;
-% C02/C04自动分别使用pairwise cosine 0.2/0.95。
-% inner读取原screen实际Y/Utrue/U0，满足兼容校验时0.1档复用screen求解结果。
-% rank25生成新的R25数据，只有一组unchecked任务，没有check-on前置任务。
+% C02/C04 use pairwise column cosines 0.2/0.95, respectively.
+% Inner studies read the original screen tensors, true factors and initial factors.
+% The completed 0.1 screen figures remain the reference; that tolerance is
+% omitted from this supplemental sweep, so its solvers are not run again.
+% Rank25 creates a new paired rank-25 input bank and has no guarded prerequisite.
 
-%% 5. 共同求解预算、停机与子求解器参数
+%% 5. Shared budgets, stopping threshold and solver parameters
 settings.max_iters = 1000;
 settings.max_time = 600;
 settings.kkt_tolerance = 1e-6;
 settings.inner_iters = 500;
-settings.inner_tolerance = 0.1;       % 主协议值不改；inner阶段扫描第7节的列表
+settings.inner_tolerance = 0.1;       % Parent protocol value; inner scans the list in section 7
 settings.lbfgs_memory = 10;
 settings.cg_max_iters = 15;
 settings.cg_tol = 1e-6;
 settings.max_total_iters = [];
 settings.gn_delta = [];
 
-%% 6. 保护检查与分析
-settings.check_interval = 5;             % 保留原协议；这不是关闭检查的开关
-settings.study_q_values = 5;             % 仅专用safeguard阶段使用；inner/rank25不执行窗口检查
-settings.safeguard_decrease_fraction = 1; % 仅开启保护时参与判定；本次两个补充阶段不使用
-settings.study_inner_safeguard = false;   % false：inner各阈值全部不做保护检查
-settings.study_rank25_safeguard = false;  % false：R25仅运行不做检查的版本
-% 两个开关只在本节赋值一次。规划与执行两处都会核验实际job落实了false。
-% 需要研究保护机制时另选safeguard或safeguard_ablation阶段。
-% KKT在每个实际迭代点检查，和是否开启safeguard分开。
+%% 6. Safeguard policy and offline analysis thresholds
+settings.check_interval = 5;             % Window length when enabled; this does not disable checking
+settings.study_q_values = 5;             % Window lengths for the dedicated safeguard stages
+settings.safeguard_decrease_fraction = 1; % Compare against the full reference decrease when guarded
+settings.study_inner_safeguard = false;   % Every inner-tolerance supplement is unchecked
+settings.study_rank25_safeguard = false;  % Only unchecked rank-25 jobs are scheduled
+% Planning and execution both verify these supplementary OFF settings.
+% Select safeguard or safeguard_ablation to study the protection mechanism.
+% The regularized KKT stopping criterion is evaluated at every actual iterate.
 settings.gap_fraction = 1e-4;
 settings.recovery_threshold = 1e-8;
 
-%% 7. inner tolerance灵敏性实验：规模由下面两项控制，每个字段只在此赋值一次
+%% 7. Inner-tolerance sensitivity; counts below control this stage independently
 settings.study_inner_cases = [2, 4];
-settings.study_inner_datasets = 10;   % 每类10个instance
-settings.study_inner_starts = 10;     % 每个instance的10个共享初值，共100个配对
-settings.study_inner_tolerances = [0.3, 0.1, 1e-2, 1e-4];
+settings.study_inner_datasets = 10;   % Independent tensor instances per case
+settings.study_inner_starts = 10;     % Shared starts per instance: 100 paired problems per case
+settings.study_inner_tolerances = [0.3, 1e-2, 1e-4];
 
-%% 8. 较高秩实验：两类、每类10x10配对
+%% 8. Higher-rank supplement: selected cases, using datasets x starts above
 settings.study_rank = 25;
 
-%% 9. 环境恢复
+%% 9. Environment restoration; external paths are optional when already found
 settings.auto_setup = true;
 settings.run_checks = true;
 settings.mingw_root = 'D:\mingw81';
 settings.tensorlab_root = '';
 settings.lbfgsb_root = '';
 
-%% 10. 专用safeguard_ablation备用参数；inner/rank25不会读取这些样本数
+%% 10. Dedicated safeguard_ablation sample counts; ignored by inner/rank25
 settings.study_ablation_name = 'ref1_pilot';
 settings.study_ablation_datasets = 3;
 settings.study_ablation_starts = 3;
-% 显式选safeguard_ablation时，周期仍由第6节study_q_values指定。
-%% ======================== 用户配置区结束 ========================
+% The ablation uses the window lengths in study_q_values above.
+
+%% 11. Optional manual experiments: used only when study_stage = 'manual'
+% Common dimensions, rank, counts, budgets and solver settings remain above.
+% new/plan use the fields below; resume/analyze/median read the saved manifest.
+% output_root also controls the dedicated safeguard_ablation result base.
+settings.existing_dir = '';          % Existing class directory containing manifest.mat
+settings.run_name = 'my_experiment';
+settings.output_root = '';           % Empty: this repository's allatonce/results
+settings.new_output_dir = '';        % Empty: timestamped directory; explicit path must not exist
+settings.factor_type = 'dense';      % dense / sparse
+settings.collinearity_mode = 'pairwise'; % pairwise column cosine / legacy mean construction
+settings.collinearity = 0.95;        % Dense list allowed, e.g. [0.2, 0.95]; sparse uses no target
+settings.noise_levels = [0, 0];      % Manual additive/multiplicative stage parameters; [3,3] for noise
+settings.noise_distribution = 'half-normal'; % half-normal / gaussian
+settings.halpern_safeguard = false;  % Manual-only acceptance policy; study stages set their own
+settings.window_reference = 'certified_pg'; % GN/L-BFGS-B; AHALS keeps its exact-column reference
+settings.source_class_dir = '';     % Optional compatible saved input bank, not standalone legacy MAT files
+
+% Default grid: AHALS + 18 Halpern variants + HER/GN/L-BFGS-B = 22 methods.
+% HC is included only if added to steps; the screen stage uses study_include_hc.
+settings.method_mode = 'grid';       % grid / custom
+settings.base_methods = {'AHALS'};
+settings.standalone_methods = {'HER', 'GN', 'L-BFGS-B'};
+settings.steps = {'HA', 'HFA', 'HFB'};
+settings.modifications = {'N', 'E', 'R'};
+settings.projections = {'BF', 'AF'};
+settings.custom_methods = { ...
+    'AHALS', 'AHALS-HFB-E-BF', 'HER', 'GN', 'L-BFGS-B'};
+% custom uses the complete names above and adds any missing base controls.
+
+%% 12. Optional synthetic median plots: manual action = 'median', no solver runs
+% These settings do not alter the preserved real-data median/downstream scripts.
+settings.median_methods = {'AHALS', 'HER', 'GN', 'L-BFGS-B'};
+settings.median_dataset = 1;         % One saved tensor instance; use all its saved starts
+settings.median_axis = 'time';       % time / iteration / both
+settings.median_output_dir = '';     % Empty: a median subfolder in existing_dir
+%% ======================== USER CONFIGURATION END ========================
 
 experiment_root = fileparts(mfilename('fullpath'));
 assert(isfile(fullfile(experiment_root,'allatonce','r4a_setup.m')), ...
