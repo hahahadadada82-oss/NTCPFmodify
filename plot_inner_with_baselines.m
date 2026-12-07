@@ -2,18 +2,21 @@ function report = plot_inner_with_baselines(action,case_ids,selection_names)
 %PLOT_INNER_WITH_BASELINES Add GN/L-BFGS-B to stored unchecked inner studies.
 % Place in the repository root (the original results and solver checkout).
 %   plot_inner_with_baselines('plan')             % read-only inventory
-%   plot_inner_with_baselines('plot')             % strict existing-baseline reuse
-%   plot_inner_with_baselines('plot_historical')  % explicit mixed-version view
-%   plot_inner_with_baselines('rerun')            % GN/L-BFGS-B once per case
+%   plot_inner_with_baselines('plot')             % reuse complete saved results
+% No solver is ever run. Different recorded source hashes are retained
+% as provenance, not used as a gate for read-only comparisons.
 % Optional case_ids: 2, 4, or [2 4]. Optional selection name(s) in this
 % order. Both cases default to the original complete 10x10 selection.
 % An alternative saved selection must be chosen explicitly. The original
 % runs/manifests are never edited.
-if nargin<1 || isempty(action), action='plan'; end
+if nargin<1 || isempty(action), action='plot'; end
 if nargin<2 || isempty(case_ids), case_ids=[2 4]; end
 if nargin<3, selection_names={}; end
-action=char(action); assert(any(strcmp(action,{'plan','plot','plot_historical','rerun'})), ...
-    'Use plan, plot, plot_historical or rerun.');
+action=char(action);
+% Backward-compatible spelling, with exactly the same read-only behavior.
+if strcmp(action,'plot_historical'), action='plot'; end
+assert(any(strcmp(action,{'plan','plot'})), ...
+    'Use plan or plot; this helper only analyzes existing results.');
 assert(isnumeric(case_ids) && isvector(case_ids) && all(ismember(case_ids,[2 4])) && ...
     numel(unique(case_ids))==numel(case_ids),'Choose case IDs 2 and/or 4.');
 if ischar(selection_names) || isstring(selection_names), selection_names=cellstr(selection_names); end
@@ -55,8 +58,7 @@ for c=1:numel(case_ids)
     screen_saved=read_manifest(screen); same_protocol(screen_saved.cfg,cfg,false);
     assert(all(ismember(controls,screen_saved.cfg.methods)), ...
         'Original screen did not include GN and L-BFGS-B.');
-    % Counts are inferred from the actual completed inner manifests; a 10x5
-    % study may use the first five of the ten saved starts.
+    % Counts come from the actual saved inner manifests. Default is 10x10.
     complete=has_runs(screen,screen_saved.cfg,cfg.datasets,cfg.starts,controls);
     comparable=strcmp(screen_saved.source_signature,saved{1}.source_signature) && ...
         same_environment(screen_saved,saved{1}) && native_identity_recorded(screen_saved);
@@ -65,17 +67,12 @@ for c=1:numel(case_ids)
         mat2str(deltas),saved{1}.source_signature,screen);
     fprintf('  Screen source: %s | complete controls: %d | matching recorded implementations/environment: %d\n', ...
         screen_saved.source_signature,complete,comparable);
-    fprintf('  %d GN/L-BFGS-B results reused at each tolerance; rerun needs only %d solves total for this case.\n', ...
-        2*cfg.datasets*cfg.starts,2*cfg.datasets*cfg.starts);
-    fprintf('  Analysis destination: %s (separate strict/historical/rerun views)\n', ...
-        fullfile(base,'inner_with_baselines',name,tag));
+    fprintf('  %d saved GN/L-BFGS-B results will be reused at each tolerance; zero new solver runs.\n', ...
+        2*cfg.datasets*cfg.starts);
+    fprintf('  Same recorded MATLAB/platform: %d. Source identities are recorded, not a plotting gate.\n', ...
+        same_environment(screen_saved,saved{1}));
+    fprintf('  Analysis destination: %s\n',fullfile(base,'inner_with_baselines',name,tag,'reuse'));
     if strcmp(action,'plot')
-        assert(comparable,'R4U:InnerBaselineSource', ...
-            ['Screen and inner source/engine provenance differs for %s. ', ...
-            'Use rerun with the ORIGINAL inner checkout and native hooks, ', ...
-            'or explicitly use plot_historical for a labelled descriptive view.'],tag);
-        assert(complete,'R4U:InnerBaselineMissing','Screen control results are incomplete for %s.',tag);
-    elseif strcmp(action,'plot_historical')
         assert(complete,'R4U:InnerBaselineMissing','Screen control results are incomplete for %s.',tag);
     end
     plans{c}=struct('id',id,'tag',tag,'name',name,'folders',{folders},'saved',{saved}, ...
@@ -84,60 +81,37 @@ end
 if strcmp(action,'plan')
     report=plans; fprintf('\nPlan only; no files written and no numerical solver ran.\n'); return;
 end
-% Validate all old inputs before solving or creating output files.
+% Validate actual input arrays and every saved run before creating any
+% analysis view. Neither native dependency setup nor any solver is called.
 for c=1:numel(plans)
-    p=plans{c}; methods=controls; if strcmp(action,'rerun'), methods={}; end
-    validate_inputs(p.folders,p.saved,p.screen,p.screen_saved.cfg,methods);
-end
-if strcmp(action,'rerun')
-    % Restore native dependencies with requirements BEFORE calling this mode.
-    % The dependency check can materialize a missing generated hook; check
-    % the recorded source after it, before invoking any numerical solver.
-    r4a_dependencies(controls,true); current=r4a_source_signature(root);
-    for c=1:numel(plans)
-        m=plans{c}.saved{1};
-        assert(strcmp(current,m.source_signature) && strcmp(version,m.engine_signature.matlab_version) && ...
-            strcmp(computer,m.engine_signature.platform), 'R4U:InnerBaselineSource', ...
-            'Restore the ORIGINAL inner-study checkout, native hook files and MATLAB environment before rerunning.');
-    end
+    p=plans{c};
+    validate_inputs(p.folders,p.saved,p.screen,p.screen_saved.cfg,controls);
 end
 for c=1:numel(plans)
     p=plans{c}; cfg=p.saved{1}.cfg;
     destination=fullfile(base,'inner_with_baselines',p.name,p.tag);
     baseline=p.screen; baseline_saved=p.screen_saved;
-    if strcmp(action,'rerun')
-        baseline=fullfile(destination,'rerun_controls');
-        control_cfg=cfg; control_cfg.methods=controls; control_cfg.resume=true;
-        control_cfg.suite=['inner_baseline_once_',p.tag]; control_cfg.output_dir=baseline;
-        control_cfg.source_class_dir=p.screen; control_cfg.share_source_instances=true;
-        control_cfg.primary_outputs_only=true;
-        r4u_run_class1(control_cfg);
-        baseline_saved=read_manifest(baseline);
-        assert(strcmp(baseline_saved.source_signature,p.saved{1}.source_signature) && ...
-            same_environment(baseline_saved,p.saved{1}) && native_identity_recorded(baseline_saved), ...
-            'New control runs lack matching source or engine provenance.');
-        same_protocol(baseline_saved.cfg,cfg,false);
-    end
-    assert(has_runs(baseline,baseline_saved.cfg,cfg.datasets,cfg.starts,controls), ...
-        'Control runs are incomplete in %s.',baseline);
-    % Ensure the selected control result files themselves have exact U0 and
-    % protocol metadata, not merely a matching seed or a matching filename.
-    if strcmp(action,'rerun')
-        validate_inputs(p.folders,p.saved,baseline,baseline_saved.cfg,controls);
-    end
     comparable=strcmp(baseline_saved.source_signature,p.saved{1}.source_signature) && ...
         same_environment(baseline_saved,p.saved{1}) && native_identity_recorded(baseline_saved);
-    historical=strcmp(action,'plot_historical');
-    assert(historical || comparable,'Strict plots require matched source/engine provenance.');
-    mode='strict'; if historical, mode='historical'; elseif strcmp(action,'rerun'), mode='rerun'; end
-    view_root=fullfile(destination,mode);
+    historical=~comparable;
+    view_root=fullfile(destination,'reuse');
+    if ~isfolder(view_root), mkdir(view_root); end
+    f=fopen(fullfile(view_root,'SOURCE_PROVENANCE.txt'),'w');
+    assert(f>=0,'Cannot save source provenance.');
+    fprintf(f,'Analysis-only comparison of stored runs. No solver runs were performed.\n');
+    fprintf(f,'Inner source: %s\nScreen baseline source: %s\n', ...
+        p.saved{1}.source_signature,baseline_saved.source_signature);
+    fprintf(f,'Same recorded MATLAB/platform: %d\nMatching recorded source/engine provenance: %d\n', ...
+        same_environment(baseline_saved,p.saved{1}),comparable);
     if historical
-        warning('R4U:HistoricalView', ...
-            'Historical comparison for %s: original per-source provenance retained; not a matched-version timing claim.',p.tag);
-        if ~isfolder(view_root), mkdir(view_root); end
-        f=fopen(fullfile(view_root,'HISTORICAL_COMPARISON.txt'),'w');
-        assert(f>=0,'Cannot save historical comparison notice.');
-        fprintf(f,'Historical descriptive comparison: original solver timings and source versions retained.\nDo not describe this view as newly run under one matched implementation.\n'); fclose(f);
+        fprintf(f,['The saved source identities differ or engine provenance is incomplete. ', ...
+            'The original results are reused without changing their numerical data or timings. ', ...
+            'Do not claim a newly timed same-version benchmark.\n']);
+    end
+    fclose(f);
+    if historical
+        fprintf(['  [provenance] %s: saved source identities differ or are incomplete; ', ...
+            'using original stored results for the same verified pairs. No rerun.\n'],p.tag);
     end
     jobs=repmat(struct('cfg',struct(),'operation','analysis_only'),numel(deltas),1);
     for k=1:numel(deltas)

@@ -197,14 +197,14 @@ Use `plot_inner_with_baselines.m` in the original experiment checkout. This is a
 
 ```matlab
 plot_inner_with_baselines('plan');   % Inventory the completed paired data and provenance
-plot_inner_with_baselines('plot');   % Reuse matching original screen GN/L-BFGS-B results
+plot_inner_with_baselines('plot');   % Reuse the original saved screen GN/L-BFGS-B results
 ```
 
 To process just the low- or high-collinearity case, pass `2` or `4` as the second argument. The optional third argument supplies the corresponding selection name(s). By default, both C02 and C04 use the original complete `noisy_dense_methods_v1` selection and require 10 instances with 10 starts each. To use a differently sized saved selection, pass its name explicitly; the helper infers the exact counts from those saved inner manifests. The new profiles are recomputed using the enlarged method set, rather than overlaying already-normalized curves. The optional per-case sensitivity summary reuses the same baseline observations at every tolerance (these are not independent new replicates).
 
-The strict `plot` mode requires saved original numerical source signatures, MATLAB/platform metadata, native engine identities, shared budgets and exact saved tensor/initial factors. If a different screen source was used, `plot_inner_with_baselines('plot_historical')` produces a separate explicitly labelled historical descriptive view with both original provenances retained. It is not a same-version timing comparison. For a strict new timing comparison instead, restore the original inner-study checkout and native dependencies and call `plot_inner_with_baselines('rerun')`. This solves the two controls only once per case, under the same inner-study numerical source/environment, and uses those records for all three plots. It does not rerun any completed Halpern/AHALS/HER trials. The normal source checks remain in force.
+The `plot` mode is exclusively read-only postprocessing of saved numerical results. It verifies the actual tensor, truth factors, initial factors, common KKT rule, time/iteration budgets, and the selected completed solver records. Different source hashes are recorded in `SOURCE_PROVENANCE.txt` and the analysis-only manifest, rather than blocking a descriptive comparison or requesting recomputation. The original MATLAB/platform and native engine metadata are preserved. A mixed-source comparison must not be presented as a newly timed benchmark under a single matched implementation. No native setup or numerical solver is called by this helper. The normal resume checks in the numerical drivers are unchanged.
 
-Outputs are under `allatonce/results/inner_with_baselines/<selection_name>/<case_tag>/<strict|historical|rerun>/delta_<value>/` for each tolerance and in the mode directory's `summary/`. The separate analysis-only manifests retain record hashes and both solver-source identities. Newly timed controls, if requested, are in `<case_tag>/rerun_controls/`. The original manifests/results remain unchanged.
+Outputs are under `allatonce/results/inner_with_baselines/<selection_name>/<case_tag>/reuse/delta_<value>/` for each tolerance and in `reuse/summary/`. The analysis-only manifests retain record hashes and both original solver-source identities. The previous spelling `plot_historical` is accepted as an alias for the same operation. The original manifests/results remain unchanged.
 
 ## 6. Run the unchecked rank-25 supplement
 
