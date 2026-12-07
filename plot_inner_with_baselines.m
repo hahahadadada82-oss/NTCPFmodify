@@ -6,8 +6,9 @@ function report = plot_inner_with_baselines(action,case_ids,selection_names)
 %   plot_inner_with_baselines('plot_historical')  % explicit mixed-version view
 %   plot_inner_with_baselines('rerun')            % GN/L-BFGS-B once per case
 % Optional case_ids: 2, 4, or [2 4]. Optional selection name(s) in this
-% order. C04 defaults to the complete 10x5 subset if available, otherwise
-% the original complete study. The original runs/manifests are never edited.
+% order. Both cases default to the original complete 10x10 selection.
+% An alternative saved selection must be chosen explicitly. The original
+% runs/manifests are never edited.
 if nargin<1 || isempty(action), action='plan'; end
 if nargin<2 || isempty(case_ids), case_ids=[2 4]; end
 if nargin<3, selection_names={}; end
@@ -28,10 +29,13 @@ for c=1:numel(case_ids)
     id=case_ids(c); tag='C02_dense_low_noisy_R5';
     if id==4, tag='C04_dense_high_noisy_R5'; end
     if ~isempty(selection_names), candidates=selection_names(c);
-    elseif id==4, candidates={'noisy_dense_methods_inner10x5_v1','noisy_dense_methods_v1'};
     else, candidates={'noisy_dense_methods_v1'}; end
     [name,folders,saved]=find_study(base,candidates,tag,deltas);
     cfg=saved{1}.cfg;
+    if isempty(selection_names)
+        assert(cfg.datasets==10 && cfg.starts==10, ...
+            'The default inner comparison requires complete 10x10 inputs for %s.',tag);
+    end
     for k=1:numel(deltas)
         m=saved{k}; assert(m.cfg.inner_tolerance==deltas(k), ...
             'Unexpected inner tolerance in %s.',folders{k});
