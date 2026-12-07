@@ -176,6 +176,19 @@ For interruption recovery with the same checkout and configuration, set `action=
 
 The stage summary describes the three requested tolerances. To present all four tolerances in the paper, use the original screen `0.1` results alongside these supplemental results. An overlaid time-ratio profile must use the same comparison method set and paired problems at every tolerance; simply hiding extra curves from a 23-method profile does not recompute its normalization.
 
+### Continue a partially completed C04 batch using fewer starts
+
+If the unchecked C04 inner-tolerance study was initially scheduled with 10 starts per tensor, but only the first five starts are now needed, use `resume_inner_10x5.m`. Copy this file alone to the **original** checkout whose numerical sources and native binaries produced the partial results. Do not replace that checkout with the cleaned version. Stop the old MATLAB batch before starting the reduced study.
+
+```matlab
+resume_inner_10x5('plan');  % Inspect retained records and remaining solves
+resume_inner_10x5;          % Start or resume the reduced study
+```
+
+Defaults are the original `noisy_dense_methods_v1` selection and the new `noisy_dense_methods_inner10x5_v1` selection. The helper reads the saved C04 job configuration; no launcher edits are required. Optional selection-name arguments are supported, for example `resume_inner_10x5('run',old_name,new_name)`. Do not run the original batch and the reduced continuation concurrently.
+
+The continuation checks the existing manifests and imports only the requested completed records into a separate selection directory. The original 10-start results remain intact. All three new tolerances use the same first five starts for each of ten instances. The 0.1 screen records supply an analysis-only reference on the same 50 pairs; no solver runs at 0.1. The helper uses the existing block solvers and source-version checks, with safeguards disabled as recorded in the original inner study. The new stage lives in `allatonce/results/selected/noisy_dense_methods_inner10x5_v1/04_inner_off`. Its `summary` folder compares the three newly scheduled tolerances. The separate `screen_reference_0p1_analysis_only` folder contains the 0.1 reference figures. A four-tolerance combined timing summary is produced only if the historical screening source and MATLAB environment match; otherwise retain the reference plots separately. The new destination keeps import provenance and does not change the source manifest.
+
 ## 6. Run the unchecked rank-25 supplement
 
 After the inner supplement, change the stage and keep its unchecked switch:
