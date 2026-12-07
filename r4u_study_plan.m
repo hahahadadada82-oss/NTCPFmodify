@@ -4,8 +4,8 @@ function plan = r4u_study_plan(s,root)
 % Per-case supplementary results have a separate selection namespace; the
 % original screen bank, R5 protocol, numerical kernels and source checks stay
 % unchanged. This function only builds configuration; it runs no solver.
-% Explicit false study_inner_safeguard/study_rank25_safeguard selects an
-% unchecked supplementary stage in its own output directory.
+% Inner and rank25 default to unchecked stages in their own directories.
+% Explicit true retains the historical guarded comparison plans.
 if nargin<2 || isempty(root), root=fileparts(mfilename('fullpath')); end
 stage=lower(char(value(s,'study_stage','screen')));
 raw=value(s,'study_methods_by_case',struct());
@@ -91,7 +91,7 @@ elseif strcmp(stage,'rank25')
 else
     return;
 end
-enabled=value(s,field,true);
+enabled=value(s,field,false);
 assert(isscalar(enabled) && (islogical(enabled) || ...
     (isnumeric(enabled) && isreal(enabled) && isfinite(enabled) && ...
     any(enabled==[0 1]))),'R4U:SupplementSafeguard', ...

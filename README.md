@@ -4,11 +4,13 @@ MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, 
 
 ## 当前统一入口：只编辑 run_experiments.m
 
-当前配置为**完整参考下降判据的 on/off 配对实验**：
-`safeguard_decrease_fraction=1`，接受时要求候选目标值不大于参考点目标值。
-运行 `safeguard_ablation`，默认 C02/C04、3×3 输入、off 与 on(q=10)；
-流程核对后改为10×10正式实验。旧 screen 只供应实际张量与初值，solver 结果在新目录重算。
-具体路径、配置、续跑和五行论文表见 [本轮调用说明](SAFEGUARD_REFERENCE1_zh.md)。
+当前配置为 **inner 灵敏性实验，10×10 配对，关闭 safeguard**；下一阶段 `rank25` 同样关闭。
+入口、规划和执行会核验实际任务的保护开关，防止旧规划器忽略 false 后继续计算。
+两个阶段分别输出到 `04_inner_off`、`05_rank25_off`。具体修复与调用见
+[补充实验关闭保护说明](SUPPLEMENT_UNCHECKED_FIX_zh.md)。
+
+专用保护机制对照仍可显式选择 `safeguard_ablation`，其完整参考下降判据与 on/off
+配对用法见 [safeguard调用说明](SAFEGUARD_REFERENCE1_zh.md)。
 
 新的六类论文流程见 [完整实验顺序与调用](EXPERIMENT_SEQUENCE_zh.md)：
 `screen` → 手动选变体 → `safeguard` → `main` → `inner` → `rank25`；
@@ -31,7 +33,8 @@ AHALS 的 ridge 列更新保持不变；内层范数比例由 `settings.inner_to
 例如设置 `settings.inner_tolerance=0.01`，内核就按范数比例 `0.01` 判断，平方量阈值为 `1e-4`。
 
 带保护实验使用 `halpern_safeguard=true`，接受系数 `safeguard_decrease_fraction` 默认为1；
-上述新消融入口自动创建 off/on，实际 on 周期取 `study_q_values`。AHALS 保留原精确列扫描参考；
+专用 `safeguard_ablation` 入口自动创建 off/on，实际 on 周期取 `study_q_values`。
+inner/rank25 默认不执行外层保护检查。AHALS 带保护版本保留原精确列扫描参考；
 GN/L-BFGS-B 使用带下降证书的参考点，并在原生算法非 KKT 退出后继续认证投影梯度检查点。
 所有方法每个实际迭代点均检查同一正则化 KKT 指标，终点拟合质量报告未正则化目标值。
 关闭 safeguard 可做无检查消融，但不对应检查点收敛定理。

@@ -1,20 +1,17 @@
-%% 统一实验入口：参考下降比例为1的safeguard配对消融
+%% 统一实验入口：inner 与 rank25 均关闭 safeguard
 % 放在仓库根目录，与requirements.m及r4u_*文件同级。
-% 原screen只提供R5张量和初值；本次用同一新源码重跑选定Halpern的off/on。
+% inner复用原screen实际输入；rank25生成新的R25输入。两个阶段均为unchecked。
 % 只在下面唯一的用户配置区修改参数，保存后点击Run或在命令行运行run_experiments。
-% 本次操作说明见SAFEGUARD_REFERENCE1_zh.md；旧阶段说明仍见CASE_METHOD_SELECTION_zh.md。
+% 本次修复说明见SUPPLEMENT_UNCHECKED_FIX_zh.md；专用保护消融仍可选择safeguard_ablation。
 % 本文件位于计算源码签名范围之外，修改配置不会更改原数值求解器签名。
-% 下方配置针对本轮study实验；其后的通用执行函数保留不变。
+% 规划后先核对每个实际job的开关；未落实false的旧规划器不能启动求解器。
 
 %% ======================== 用户配置区开始 ========================
 settings = struct();
 
-%% 1. 当前配对消融：先3x3预检，再10x10正式；旧阶段入口仍保留
-settings.study_stage = 'safeguard_ablation';
+%% 1. 当前补充实验：先inner，再将阶段名改为rank25；两者都不做保护检查
+settings.study_stage = 'inner';
 settings.action = 'new';             % 中断续跑：resume；只分析：analyze；只预览：plan
-settings.study_ablation_name = 'ref1_pilot';
-settings.study_ablation_datasets = 3; % 正式实验改为10，并改名ref1_formal
-settings.study_ablation_starts = 3;   % 正式实验改为10；不要改变原screen的datasets/starts
 
 %% 2. 原 screen 数据来源与本次结果名称
 settings.study_name = 'paper_revision_6classes_seed1_t600_noise3_3';
@@ -50,8 +47,8 @@ settings.study_noise_distribution = 'half-normal';
 settings.xi = 1e-30;
 settings.normalize_data = false;
 % C02/C04自动分别使用pairwise cosine 0.2/0.95。
-% safeguard_ablation只导入原screen实际Y/Utrue/U0，不复用旧源码的求解结果。
-% 其他阶段：safeguard和inner也复用原输入；rank25生成新的R25数据。
+% inner读取原screen实际Y/Utrue/U0，满足兼容校验时0.1档复用screen求解结果。
+% rank25生成新的R25数据，只有一组unchecked任务，没有check-on前置任务。
 
 %% 5. 共同求解预算、停机与子求解器参数
 settings.max_iters = 1000;
@@ -67,13 +64,12 @@ settings.gn_delta = [];
 
 %% 6. 保护检查与分析
 settings.check_interval = 5;             % 保留原协议；这不是关闭检查的开关
-settings.study_q_values = 10;             % 新消融仅运行off+on(q=10)；可显式改为[5,10]
-settings.safeguard_decrease_fraction = 1; % 要求F_candidate<=F_reference；新消融固定为1
+settings.study_q_values = 5;             % 仅专用safeguard阶段使用；inner/rank25不执行窗口检查
+settings.safeguard_decrease_fraction = 1; % 仅开启保护时参与判定；本次两个补充阶段不使用
 settings.study_inner_safeguard = false;   % false：inner各阈值全部不做保护检查
 settings.study_rank25_safeguard = false;  % false：R25仅运行不做检查的版本
-% safeguard_ablation自动建立off及指定q的on；不自动补回默认q=5。
-% 旧safeguard阶段始终开启检查；上面两个开关不改变它。
-% inner开关true恢复原带检查实验；rank25开关true恢复原on/off成对实验。
+% 两个开关只在本节赋值一次。规划与执行两处都会核验实际job落实了false。
+% 需要研究保护机制时另选safeguard或safeguard_ablation阶段。
 % KKT在每个实际迭代点检查，和是否开启safeguard分开。
 settings.gap_fraction = 1e-4;
 settings.recovery_threshold = 1e-8;
@@ -93,11 +89,18 @@ settings.run_checks = true;
 settings.mingw_root = 'D:\mingw81';
 settings.tensorlab_root = '';
 settings.lbfgsb_root = '';
+
+%% 10. 专用safeguard_ablation备用参数；inner/rank25不会读取这些样本数
+settings.study_ablation_name = 'ref1_pilot';
+settings.study_ablation_datasets = 3;
+settings.study_ablation_starts = 3;
+% 显式选safeguard_ablation时，周期仍由第6节study_q_values指定。
 %% ======================== 用户配置区结束 ========================
 
 experiment_root = fileparts(mfilename('fullpath'));
 assert(isfile(fullfile(experiment_root,'allatonce','r4a_setup.m')), ...
     'R4U:Location','Keep run_experiments.m in the repository root.');
+addpath(experiment_root,'-begin');
 addpath(fullfile(experiment_root,'revision'),'-begin');
 addpath(fullfile(experiment_root,'allatonce'),'-begin');
 r4a_setup();
@@ -129,6 +132,7 @@ end
 % The current paper workflow omits median; its old opt-in route is retained.
 if ~strcmpi(settings.study_stage,'manual')
     study_plan = r4u_study_plan(settings,experiment_root);
+    u_verify_supplement_plan(settings,study_plan);
     if any(strcmp(action,{'new','resume'})) && ~strcmpi(settings.study_stage,'median')
         selected_bases = study_plan.required_bases;
         u_prepare_environment(settings,selected_bases,experiment_root);
@@ -220,6 +224,39 @@ for experiment_index = 1:numel(cfgs)
 end
 fprintf('\nFinished. Result directories are available in outdirs:\n');
 disp(outdirs(:));
+
+function u_verify_supplement_plan(s,plan)
+% Inspect actual scheduled jobs, not just the requested switch. A stale
+% planner that ignores an OFF setting must fail before setup or solver runs.
+stage=lower(char(s.study_stage));
+if ~any(strcmp(stage,{'inner','rank25'})), return; end
+field='study_inner_safeguard'; expected_stage='04_inner_off';
+if strcmp(stage,'rank25')
+    field='study_rank25_safeguard'; expected_stage='05_rank25_off';
+end
+requested=false;
+if isfield(s,field), requested=u_flag(s.(field),field); end
+if requested, return; end % An explicitly requested historical ON API remains available.
+assert(isfield(plan,'stage') && strcmp(plan.stage,stage) && ...
+    isfield(plan,'jobs') && ~isempty(plan.jobs) && ...
+    isfield(plan,'unchecked_supplement') && isequal(plan.unchecked_supplement,true), ...
+    'R4U:SupplementGuardNotApplied', ...
+    ['%s=false was not implemented by the active planner (%s). ', ...
+     'Install the root-level supplementary workflow files together; no solver was started.'], ...
+    field,which('r4u_study_plan'));
+[~,actual_stage]=fileparts(plan.stage_directory);
+assert(strcmp(actual_stage,expected_stage),'R4U:SupplementGuardNotApplied', ...
+    'Unchecked %s must use %s, not an old guarded result directory.',stage,expected_stage);
+for k=1:numel(plan.jobs)
+    cfg=plan.jobs(k).cfg;
+    assert(isfield(cfg,'halpern_safeguard') && isequal(cfg.halpern_safeguard,false) && ...
+        isfield(cfg,'acceptance') && strcmp(cfg.acceptance,'always'), ...
+        'R4U:SupplementGuardNotApplied', ...
+        '%s=false but job %d still enables guarded acceptance. No solver was started.',field,k);
+end
+fprintf('[supplement policy] %s: safeguard=OFF, acceptance=always; %d jobs, 0 guarded jobs. KKT at every actual iterate.\n', ...
+    stage,numel(plan.jobs));
+end
 
 function cfgs = u_configurations(s,root)
 % Validate the full batch before the first solver starts.

@@ -5,6 +5,9 @@ function report = r4u_run_study(settings,root,plan)
 % Selection metadata and outputs live outside the parent screening study.
 if nargin<2 || isempty(root), root=fileparts(mfilename('fullpath')); end
 if nargin<3 || isempty(plan), plan=r4u_study_plan(settings,root); end
+% Check even a caller-supplied/legacy plan before delegating, freezing a
+% protocol, creating a directory, copying a result or starting any solver.
+validate_supplement_policy(settings,plan);
 if ~isfield(plan,'methods_by_case')
     report=r4a_run_study(settings,root,plan);
     return;
@@ -112,6 +115,94 @@ end
 merged.cfgs={merged.jobs.cfg}; merged.case_ids=unique([merged.jobs.case_id],'stable');
 end
 fprintf('\nFinished only stage "%s". Review its results before selecting the next stage.\n',plan.stage);
+end
+
+function validate_supplement_policy(settings,plan)
+stage=lower(char(setting(settings,'study_stage',setting(plan,'stage',''))));
+if ~any(strcmp(stage,{'inner','rank25'})), return; end
+field='study_inner_safeguard';
+if strcmp(stage,'rank25'), field='study_rank25_safeguard'; end
+enabled=setting(settings,field,false);
+assert(valid_flag(enabled),'R4U:SupplementSafeguard', ...
+    '%s must be scalar true or false.',field);
+enabled=logical(enabled);
+message=['The requested supplementary safeguard policy was not applied. ', ...
+    'Update the root run_experiments.m, r4u_study_plan.m and r4u_run_study.m ', ...
+    'together and check their active MATLAB paths. No solver has started.'];
+assert(isfield(plan,'stage') && strcmpi(plan.stage,stage) && ...
+    isfield(plan,'jobs') && ~isempty(plan.jobs), ...
+    'R4U:SupplementPolicyMismatch','%s Requested %s=%d.',message,field,enabled);
+guarded=false(1,numel(plan.jobs));
+for k=1:numel(plan.jobs)
+    cfg=plan.jobs(k).cfg;
+    assert(isfield(cfg,'halpern_safeguard') && valid_flag(cfg.halpern_safeguard) && ...
+        isfield(cfg,'acceptance'),'R4U:SupplementPolicyMismatch', ...
+        '%s A job lacks its actual acceptance policy.',message);
+    guarded(k)=logical(cfg.halpern_safeguard);
+    mode='always'; if guarded(k), mode='periodic_window'; end
+    assert(strcmp(cfg.acceptance,mode),'R4U:SupplementPolicyMismatch', ...
+        '%s A job has inconsistent guard and acceptance fields.',message);
+end
+if enabled
+    if strcmp(stage,'inner')
+        assert(all(guarded),'R4U:SupplementPolicyMismatch', ...
+            '%s Explicit guarded inner settings require guarded jobs.',message);
+    else
+        cases=unique([plan.jobs.case_id]);
+        for id=cases
+            selected=[plan.jobs.case_id]==id;
+            assert(sum(selected)==2 && sum(guarded(selected))==1, ...
+                'R4U:SupplementPolicyMismatch', ...
+                '%s Explicit guarded rank25 settings require one on/off pair per case.',message);
+        end
+    end
+    return;
+end
+expected='04_inner_off';
+if strcmp(stage,'rank25'), expected='05_rank25_off'; end
+assert(~any(guarded) && isfield(plan,'unchecked_supplement') && ...
+    isequal(plan.unchecked_supplement,true) && isfield(plan,'root_directory') && ...
+    isfield(plan,'stage_directory') && ...
+    strcmp(plan.stage_directory,fullfile(plan.root_directory,expected)), ...
+    'R4U:SupplementPolicyMismatch', ...
+    '%s Requested %s=false; every job must have guard=0 in %s.',message,field,expected);
+for k=1:numel(plan.jobs)
+    job=plan.jobs(k); cfg=job.cfg;
+    assert(startsWith(cfg.output_dir,[plan.stage_directory,filesep]) && ...
+        endsWith(job.key,'_guard0') && isempty(job.dependency), ...
+        'R4U:SupplementPolicyMismatch', ...
+        '%s An unchecked job retains a guarded output/dependency.',message);
+    if strcmp(stage,'inner')
+        source=fullfile(plan.parent_study_directory,'01_screen',cfg.study_case_tag);
+        assert(strcmp(job.source_dir,source) && strcmp(cfg.source_class_dir,source), ...
+            'R4U:SupplementPolicyMismatch', ...
+            '%s Unchecked inner jobs must import their original screen inputs.',message);
+        if cfg.inner_tolerance==plan.protocol.inner_tolerance
+            assert(strcmp(job.reuse_dir,source) && isequal(job.reuse_methods,cfg.methods), ...
+                'R4U:SupplementPolicyMismatch', ...
+                '%s Default-tolerance unchecked timings must come from screen, not safeguard.',message);
+        else
+            assert(isempty(job.reuse_dir) && isempty(job.reuse_methods), ...
+                'R4U:SupplementPolicyMismatch', ...
+                '%s A different inner tolerance requires fresh solver results.',message);
+        end
+    else
+        assert(isempty(job.source_dir) && isempty(cfg.source_class_dir) && ...
+            isempty(job.reuse_dir) && isempty(job.reuse_methods), ...
+            'R4U:SupplementPolicyMismatch', ...
+            '%s Unchecked rank25 must own its input bank without an on-arm dependency.',message);
+    end
+end
+if strcmp(stage,'rank25')
+    assert(numel(unique([plan.jobs.case_id]))==numel(plan.jobs), ...
+        'R4U:SupplementPolicyMismatch', ...
+        '%s Unchecked rank25 requires exactly one off job per case.',message);
+end
+end
+
+function yes=valid_flag(value)
+yes=isscalar(value) && (islogical(value) || ...
+    (isnumeric(value) && isreal(value) && isfinite(value) && any(value==[0 1])));
 end
 
 function freeze_protocol(plan)
