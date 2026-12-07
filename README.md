@@ -191,6 +191,21 @@ Defaults are the original `noisy_dense_methods_v1` selection and the new `noisy_
 
 The continuation checks the existing manifests and imports only the requested completed records into a separate selection directory. The original 10-start results remain intact. All three new tolerances use the same first five starts for each of ten instances. The 0.1 screen records supply an analysis-only reference on the same 50 pairs; no solver runs at 0.1. The helper uses the existing block solvers and source-version checks, with safeguards disabled as recorded in the original inner study. The new stage lives in `allatonce/results/selected/noisy_dense_methods_inner10x5_v1/04_inner_off`. Its `summary` folder compares the three newly scheduled tolerances. The separate `screen_reference_0p1_analysis_only` folder contains the 0.1 reference figures. A four-tolerance combined timing summary is produced only if the historical screening source and MATLAB environment match; otherwise retain the reference plots separately. The new destination keeps import provenance and does not change the source manifest.
 
+### Add GN and L-BFGS-B to completed inner-tolerance comparisons
+
+Use `plot_inner_with_baselines.m` in the original experiment checkout. This is an optional postprocessing entry for the completed C02/C04 studies at inner tolerances `[0.3,0.01,0.0001]`. It preserves all old solver files and copies only the required compact records into separate analysis views. GN and L-BFGS-B are independent of the AHALS inner threshold, so their records are shared across all three tolerance settings.
+
+```matlab
+plot_inner_with_baselines('plan');   % Inventory the completed paired data and provenance
+plot_inner_with_baselines('plot');   % Reuse matching original screen GN/L-BFGS-B results
+```
+
+To process just the low- or high-collinearity case, pass `2` or `4` as the second argument. The optional third argument supplies the corresponding selection name(s). By default, C02 uses `noisy_dense_methods_v1` and C04 prefers a complete `noisy_dense_methods_inner10x5_v1` subset, falling back to the original complete selection. The input pairing counts are inferred from the saved inner manifests; a 10x5 C04 study reuses only the first five starts on each instance. The new profiles are recomputed using the enlarged method set, rather than overlaying already-normalized curves. The optional per-case sensitivity summary reuses the same baseline observations at every tolerance (these are not independent new replicates).
+
+The strict `plot` mode requires saved original numerical source signatures, MATLAB/platform metadata, native engine identities, shared budgets and exact saved tensor/initial factors. If a different screen source was used, `plot_inner_with_baselines('plot_historical')` produces a separate explicitly labelled historical descriptive view with both original provenances retained. It is not a same-version timing comparison. For a strict new timing comparison instead, restore the original inner-study checkout and native dependencies and call `plot_inner_with_baselines('rerun')`. This solves the two controls only once per case, under the same inner-study numerical source/environment, and uses those records for all three plots. It does not rerun any completed Halpern/AHALS/HER trials. The normal source checks remain in force.
+
+Outputs are under `allatonce/results/inner_with_baselines/<selection_name>/<case_tag>/<strict|historical|rerun>/delta_<value>/` for each tolerance and in the mode directory's `summary/`. The separate analysis-only manifests retain record hashes and both solver-source identities. Newly timed controls, if requested, are in `<case_tag>/rerun_controls/`. The original manifests/results remain unchanged.
+
 ## 6. Run the unchecked rank-25 supplement
 
 After the inner supplement, change the stage and keep its unchecked switch:
