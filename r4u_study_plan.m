@@ -6,6 +6,8 @@ function plan = r4u_study_plan(s,root)
 % unchanged. This function only builds configuration; it runs no solver.
 % Inner and rank25 default to unchecked stages in their own directories.
 % Explicit true retains the historical guarded comparison plans.
+% study_rank25_inner_tolerance optionally overrides only rank25 jobs,
+% leaving the original screen protocol and other stages unchanged.
 if nargin<2 || isempty(root), root=fileparts(mfilename('fullpath')); end
 stage=lower(char(value(s,'study_stage','screen')));
 raw=value(s,'study_methods_by_case',struct());
@@ -15,6 +17,7 @@ if strcmp(stage,'screen') || empty_mapping
     assert(~unchecked,'R4U:UncheckedCaseMethods', ...
         'Unchecked supplementary stages require complete study_methods_by_case lists.');
     plan=legacy_plan(s,root);
+    plan=rank25_inner_override(plan,s);
     return;
 end
 assert(any(strcmp(stage,{'safeguard','main','inner','rank25'})), ...
@@ -76,10 +79,39 @@ for k=1:numel(plan.jobs)
     job.cfg=cfg; plan.jobs(k)=job;
 end
 if unchecked, plan=unchecked_supplement(plan); end
+plan=rank25_inner_override(plan,s);
 plan=refresh_counts(plan);
 plan.planner_extension=struct('schema','case_method_selection_v1', ...
     'source_file','r4u_study_plan.m', ...
     'source_sha256',rr2_file_sha256([mfilename('fullpath'),'.m']));
+end
+
+function plan=rank25_inner_override(plan,s)
+% Keep plan.protocol exactly as recorded by the R5 screen. The optional
+% value is applied to the R25 job configuration and identity only.
+if ~strcmp(plan.stage,'rank25'), return; end
+delta=value(s,'study_rank25_inner_tolerance',[]);
+if isempty(delta), return; end
+assert(isnumeric(delta) && isreal(delta) && isscalar(delta) && ...
+    isfinite(delta) && delta>=0 && delta<=1,'R4U:Rank25InnerTolerance', ...
+    'study_rank25_inner_tolerance must be a real finite scalar in [0,1].');
+old_keys={plan.jobs.key};
+for k=1:numel(plan.jobs)
+    job=plan.jobs(k);
+    job.cfg.inner_tolerance=double(delta);
+    plan.jobs(k)=refresh_job_key(job);
+end
+% A guarded off-arm, when explicitly requested, must still depend on its
+% matching on-arm after the job keys change. Unchecked jobs have no dependency.
+new_keys={plan.jobs.key};
+for k=1:numel(plan.jobs)
+    dependency=plan.jobs(k).dependency;
+    if isempty(dependency), continue; end
+    index=find(strcmp(old_keys,dependency),1);
+    assert(~isempty(index),'R4U:Rank25InnerDependency','Unknown rank25 job dependency.');
+    plan.jobs(k).dependency=new_keys{index};
+end
+plan.cfgs={plan.jobs.cfg};
 end
 
 function yes=unchecked_requested(s,stage)

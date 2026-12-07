@@ -85,6 +85,7 @@ settings.study_inner_tolerances = [0.3, 1e-2, 1e-4];
 
 %% 8. Higher-rank supplement: selected cases, using datasets x starts above
 settings.study_rank = 25;
+settings.study_rank25_inner_tolerance = []; % Optional R25-only norm ratio; [] inherits parent
 
 %% 9. Environment restoration; external paths are optional when already found
 settings.auto_setup = true;

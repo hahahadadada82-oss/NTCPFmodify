@@ -217,11 +217,12 @@ settings.study_case_ids = [2,4];
 settings.rank = 5;
 settings.study_rank = 25;
 settings.study_rank25_safeguard = false;
+settings.study_rank25_inner_tolerance = [];  % Inherit the frozen parent tolerance
 settings.datasets = 10;
 settings.starts = 10;
 ```
 
-`rank=5` remains the parent screening protocol. Only `study_rank` changes the supplemental tensor rank. This stage generates new rank-25 tensors and shared initial factors; it does not reinterpret rank-5 data as rank 25. There is one unchecked job per selected case and no guarded-arm prerequisite. Results go to `allatonce/results/selected/<selection_name>/05_rank25_off/<case_tag>/`.
+`rank=5` remains the parent screening protocol. Only `study_rank` changes the supplemental tensor rank. This stage generates new rank-25 tensors and shared initial factors; it does not reinterpret rank-5 data as rank 25. There is one unchecked job per selected case and no guarded-arm prerequisite. Results go to `allatonce/results/selected/<selection_name>/05_rank25_off/<case_tag>/`. To use a different rank-25-only inner stopping tolerance, retain `settings.inner_tolerance` at the recorded R5 value (normally 0.1), and set, for example, `settings.study_rank25_inner_tolerance=0.3`. Use a new `study_selection_name`, such as `noisy_dense_rank25_tol0p3_v1`, so old rank-25 manifests/stage jobs cannot collide. The optional setting changes only R25 jobs and their identity, and leaves the parent screen protocol unchanged. Empty or omitted inherits the parent value. The allowed scalar norm ratio lies in [0,1]. With a different tolerance, the automatic rank-summary comparison to the original R5 screen is intentionally skipped by its matching-protocol check; the R25 plots and results are retained. For a controlled comparison of ranks, compare against the existing R5 inner study with the same tolerance and method set. A repeated fresh R25 study with the same numerical code and seed regenerates the same reproducible data, while resume reuses its saved R25 bank.
 
 ## 7. Read results or regenerate figures
 
