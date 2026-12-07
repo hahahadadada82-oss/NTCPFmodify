@@ -1,22 +1,24 @@
-%% 统一实验入口：本轮两类noisy dense补充实验
+%% 统一实验入口：参考下降比例为1的safeguard配对消融
 % 放在仓库根目录，与requirements.m及r4u_*文件同级。
-% 原screen提供R5输入；本次默认从无检查的inner实验开始，再运行rank25。
+% 原screen只提供R5张量和初值；本次用同一新源码重跑选定Halpern的off/on。
 % 只在下面唯一的用户配置区修改参数，保存后点击Run或在命令行运行run_experiments。
-% 完整操作说明见CASE_METHOD_SELECTION_zh.md。
+% 本次操作说明见SAFEGUARD_REFERENCE1_zh.md；旧阶段说明仍见CASE_METHOD_SELECTION_zh.md。
 % 本文件位于计算源码签名范围之外，修改配置不会更改原数值求解器签名。
 % 下方配置针对本轮study实验；其后的通用执行函数保留不变。
 
 %% ======================== 用户配置区开始 ========================
 settings = struct();
 
-%% 1. 当前补充实验：inner -> rank25；safeguard可单独运行或续跑
-% 每完成一个阶段，只修改下一行的阶段名，保存后再次运行本文件。
-settings.study_stage = 'inner';
+%% 1. 当前配对消融：先3x3预检，再10x10正式；旧阶段入口仍保留
+settings.study_stage = 'safeguard_ablation';
 settings.action = 'new';             % 中断续跑：resume；只分析：analyze；只预览：plan
+settings.study_ablation_name = 'ref1_pilot';
+settings.study_ablation_datasets = 3; % 正式实验改为10，并改名ref1_formal
+settings.study_ablation_starts = 3;   % 正式实验改为10；不要改变原screen的datasets/starts
 
 %% 2. 原 screen 数据来源与本次结果名称
 settings.study_name = 'paper_revision_6classes_seed1_t600_noise3_3';
-settings.study_root = '';            % 原screen父目录，留空使用仓库内默认位置
+settings.study_root = '';            % 原screen的studies父目录；复制到新代码目录时指向旧仓库的该目录
 settings.study_selection_name = 'noisy_dense_methods_v1';
 settings.study_case_ids = [2, 4];     % 仅C02低共线性有噪声、C04高共线性有噪声
 settings.study_include_hc = true;     % 保持原23方法screen协议；不向下方名单添加HC
@@ -48,7 +50,8 @@ settings.study_noise_distribution = 'half-normal';
 settings.xi = 1e-30;
 settings.normalize_data = false;
 % C02/C04自动分别使用pairwise cosine 0.2/0.95。
-% safeguard和inner读取原screen保存的实际张量、初值；rank25生成新的R25数据。
+% safeguard_ablation只导入原screen实际Y/Utrue/U0，不复用旧源码的求解结果。
+% 其他阶段：safeguard和inner也复用原输入；rank25生成新的R25数据。
 
 %% 5. 共同求解预算、停机与子求解器参数
 settings.max_iters = 1000;
@@ -64,10 +67,12 @@ settings.gn_delta = [];
 
 %% 6. 保护检查与分析
 settings.check_interval = 5;             % 保留原协议；这不是关闭检查的开关
-settings.study_q_values = 5;              % 仅safeguard阶段使用的周期列表
+settings.study_q_values = 10;             % 新消融仅运行off+on(q=10)；可显式改为[5,10]
+settings.safeguard_decrease_fraction = 1; % 要求F_candidate<=F_reference；新消融固定为1
 settings.study_inner_safeguard = false;   % false：inner各阈值全部不做保护检查
 settings.study_rank25_safeguard = false;  % false：R25仅运行不做检查的版本
-% safeguard阶段始终开启检查；上面两个开关不改变它。
+% safeguard_ablation自动建立off及指定q的on；不自动补回默认q=5。
+% 旧safeguard阶段始终开启检查；上面两个开关不改变它。
 % inner开关true恢复原带检查实验；rank25开关true恢复原on/off成对实验。
 % KKT在每个实际迭代点检查，和是否开启safeguard分开。
 settings.gap_fraction = 1e-4;
@@ -101,6 +106,23 @@ assert(any(strcmp(action,{'new','resume','analyze','median','plan'})), ...
     'R4U:Action','action must be new, resume, analyze, median, or plan.');
 settings.run_checks = u_flag(settings.run_checks,'run_checks');
 settings.auto_setup = u_flag(settings.auto_setup,'auto_setup');
+
+% Dedicated paired ablation: reuse old inputs, never old solver outcomes.
+if strcmpi(settings.study_stage,'safeguard_ablation')
+    study_plan = r4u_guard_ablation_plan(settings,experiment_root);
+    if any(strcmp(action,{'new','resume'}))
+        selected_bases = study_plan.required_bases;
+        u_prepare_environment(settings,selected_bases,experiment_root);
+        if settings.run_checks && ~isempty(study_plan.jobs)
+            checks = u_checks(selected_bases,study_plan.jobs(1).cfg);
+            checks.window = r4a_check_window(false); assert(checks.window.passed);
+            checks.guard_ablation = r4u_check_guard_ablation();
+            assert(checks.guard_ablation.passed);
+        end
+    end
+    study_report = r4u_run_guard_ablation(settings,experiment_root,study_plan);
+    return;
+end
 
 % The study planner supplies fixed case/stage paths and paired input reuse.
 % It runs one requested stage only; variant selection stays manual.
@@ -321,6 +343,9 @@ for k=1:numel(values)
     cfg.source_class_dir = source_dir;
     cfg.halpern_safeguard = s.halpern_safeguard;
     cfg.check_interval = double(s.check_interval);
+    if isfield(s,'safeguard_decrease_fraction')
+        cfg.safeguard_decrease_fraction = s.safeguard_decrease_fraction;
+    end
     cfg.window_reference = reference_mode;
     cfg.trace = true; cfg.store_trace_factors = false; cfg.resume = true;
     cfg = r4a_options(cfg);

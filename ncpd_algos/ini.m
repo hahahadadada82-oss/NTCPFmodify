@@ -73,6 +73,13 @@ end
 settings.inner_tolerance=double(settings.inner_tolerance);
 settings.check_interval = option(opt,'check_interval',5);
 positive_integer(settings.check_interval,'check_interval');
+settings.safeguard_decrease_fraction = option(opt,'safeguard_decrease_fraction',1);
+theta=settings.safeguard_decrease_fraction;
+if ~(isnumeric(theta) && isreal(theta) && isscalar(theta) && isfinite(theta) && ...
+        theta>0 && theta<=1)
+    error('ini:SafeguardFraction','safeguard_decrease_fraction must lie in (0,1].');
+end
+settings.safeguard_decrease_fraction=double(theta);
 settings.trace_objective = logical_option(opt,'trace_objective',false);
 settings.diagnostic_local = logical_option(opt,'diagnostic_local',false);
 settings.min_iter = option(opt,'min_iter',0);

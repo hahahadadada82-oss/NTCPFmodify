@@ -20,6 +20,7 @@ opt.xi=problem.xi; opt.itermax=opts.max_iters;
 opt.inneritermax=opts.inner_iters; opt.inner_tolerance=opts.inner_tolerance;
 opt.epsilon=opts.stop_tolerance; opt.isStore=double(capture);
 opt.check_interval=opts.check_interval; opt.trace_objective=opts.trace_objective;
+opt.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 opt.modify=spec.modification; opt.projchoose='BF';
 if spec.is_halpern, opt.projchoose=spec.history; end
 core_offset=toc(run_clock);
@@ -41,6 +42,7 @@ result.method_history=spec.history; result.method_modification=spec.modification
 result.gamma_rule=spec.gamma_rule; result.method_canonical_id=spec.canonical_id;
 result.method_spec=spec; result.halpern_safeguard=safeguard;
 result.acceptance_mode=acceptance_mode;
+result.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 result.inner_solver='ridge_ahals_norm_update_v1';
 result.inner_stopping_rule='ahals_norm_update_ratio_v1';
 result.inner_tolerance=out.inner_tolerance;
@@ -86,6 +88,7 @@ out.method_family=spec.family; out.method_history=spec.history;
 out.method_modification=spec.modification; out.modification=spec.modification;
 out.gamma_rule=spec.gamma_rule; out.method_canonical_id=spec.canonical_id;
 out.halpern_safeguard=safeguard; out.acceptance_mode=acceptance_mode;
+out.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 out.trace_storage=struct('enabled',capture,'overhead_in_runtime',true, ...
     'policy','All actual outer points; final duplicate is the returned state.');
 out.adapter_setup_time=core_offset; out.adapter_initial_objective_evaluations=0;

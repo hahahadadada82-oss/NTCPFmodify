@@ -3,6 +3,7 @@ function opts = r4a_options(opts)
 % halpern_safeguard enables periodic checkpoint acceptance. The common
 % regularized KKT test is made at EVERY actual iterate in either mode.
 % Native globalization constructs T before this outer transform.
+% r4_options validates safeguard_decrease_fraction in (0,1], default 1.
 if nargin==0, opts=struct; end
 opts=r4_options(opts);
 mode='always';

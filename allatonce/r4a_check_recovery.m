@@ -185,6 +185,10 @@ end
 
 function max_error=check_recovery_windows(result,problem,points,after,opts)
 history=result.details.window_history; events=result.details.recovery_events;
+theta=result.details.safeguard_decrease_fraction;
+assert(theta==result.safeguard_decrease_fraction && ...
+    all(history.safeguard_decrease_fraction==theta), ...
+    'R4A:CheckRecovery','The recovery history lost its configured safeguard fraction.');
 scheduled=(opts.check_interval:opts.check_interval:after)';
 recovered=(after+1:opts.max_iters)'; expected=[scheduled;recovered];
 sources=[0;expected(1:end-1)]; count=numel(expected); max_error=0;
@@ -226,11 +230,12 @@ for j=1:count
     close_value(history.checkpoint_F(j),points.F(source+1));
     close_value(history.actual_F(j),points.F(target+1));
     close_value(history.reference_observed_decrease(j),observed);
-    assert(max_error<1e-8 && observed>=history.reference_required_decrease(j) && ...
-        history.checkpoint_F(j)-history.actual_F(j)>=0.5*observed, ...
+    [actual_passes,~]=r4a_window_decision(history.checkpoint_F(j), ...
+        history.reference_F(j),history.actual_F(j),theta);
+    assert(max_error<1e-8 && observed>=history.reference_required_decrease(j) && actual_passes, ...
         'R4A:CheckRecovery','A reference or checkpoint failed its required progress.');
     [keep,threshold]=r4a_window_decision(history.checkpoint_F(j), ...
-        history.reference_F(j),history.candidate_F(j));
+        history.reference_F(j),history.candidate_F(j),theta);
     assert(keep==history.kept_candidate(j)); close_value(history.threshold_F(j),threshold);
     chosen_F=history.reference_F(j);
     if keep, chosen_F=history.candidate_F(j); end

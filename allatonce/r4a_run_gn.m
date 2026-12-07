@@ -69,6 +69,7 @@ history=struct('lambda',[],'gamma',[],'native_iteration',[],'coefficient_fallbac
 window_history=struct('iteration',[],'checkpoint_iteration',[], ...
     'reference_iteration',[],'checkpoint_F',[],'reference_F',[], ...
     'candidate_F',[],'threshold_F',[],'actual_F',[], ...
+    'safeguard_decrease_fraction',[], ...
     'kept_candidate',false(0,1),'reference_alpha',[], ...
     'reference_required_decrease',[],'reference_observed_decrease',[], ...
     'reference_backtracks',[],'reference_pg_objective_evals',[], ...
@@ -219,10 +220,12 @@ details.window_history=window_history;
 details.num_checks=work.window_checks;
 details.num_rollbacks=work.window_rejections;
 details.check_interval=opts.check_interval;
+details.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 details.checkpoint_iters=[0;window_history.iteration(:)];
 details.returned_is_checkpoint=guarded && accepted==checkpoint_iter;
-details.window_policy=['At each complete q-step window, compare the candidate with ', ...
-    'F(checkpoint)+0.5*(F(reference)-F(checkpoint)). A failed test returns the ', ...
+details.window_policy=['At each complete q-step window, require the candidate to achieve ', ...
+    'safeguard_decrease_fraction times the reference decrease. The default fraction ', ...
+    'one compares F(candidate)<=F(reference) directly. A failed test returns the ', ...
     'cached reference. certified_pg uses the native reference only when its ', ...
     'decrease passes a projected-gradient certificate; otherwise a backtracked ', ...
     'projected-gradient point supplies that reference. A recognized native ', ...
@@ -260,7 +263,8 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
     'status',stop_reason,'runtime',runtime,'validation_time',validation_time, ...
     'work',work,'details',details,'stopping',stopping,'method_spec',spec, ...
     'halpern_safeguard',details.halpern_safeguard,'acceptance_mode',acceptance_mode, ...
-    'window_reference',window_reference);
+    'window_reference',window_reference, ...
+    'safeguard_decrease_fraction',opts.safeguard_decrease_fraction);
 
     function F=objective(U)
         check_time(); U=real_factors(U); x=r4_pack(U);
@@ -362,7 +366,8 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
                     reference_source=certified_reference.source;
                     count_certificate(reference_source,reference_certificate);
                 end
-                r4a_window_decision(checkpoint_F,reference_F,reference_F);
+                r4a_window_decision(checkpoint_F,reference_F,reference_F, ...
+                    opts.safeguard_decrease_fraction);
                 reference_checkpoint_iter=checkpoint_iter;
                 reference_valid=true;
             catch exception
@@ -412,7 +417,8 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
         end
         keep_candidate=true; threshold_F=NaN;
         if check_now
-            [keep_candidate,threshold_F]=r4a_window_decision(checkpoint_F,reference_F,candidate_F);
+            [keep_candidate,threshold_F]=r4a_window_decision(checkpoint_F,reference_F,candidate_F, ...
+                opts.safeguard_decrease_fraction);
             if ~keep_candidate
                 actual_x=reference_x;
                 actual_U=r4_unpack(actual_x,problem);
@@ -461,6 +467,7 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
             window_history.reference_F(end+1,1)=reference_F;
             window_history.candidate_F(end+1,1)=candidate_F;
             window_history.threshold_F(end+1,1)=threshold_F;
+            window_history.safeguard_decrease_fraction(end+1,1)=opts.safeguard_decrease_fraction;
             window_history.actual_F(end+1,1)=eval_F;
             window_history.kept_candidate(end+1,1)=keep_candidate;
             window_history.reference_source{end+1,1}=reference_source;
@@ -556,7 +563,7 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
                 early_window=false;
             end
             [keep_candidate,threshold_F]=r4a_window_decision( ...
-                source_F,reference_F,candidate_F);
+                source_F,reference_F,candidate_F,opts.safeguard_decrease_fraction);
             actual_x=reference_x;
             actual_U=r4_unpack(actual_x,problem);
             if ~isequal(actual_x,eval_x)
@@ -585,6 +592,7 @@ result=struct('method',spec.id,'factors',{factors},'trace',trace,'metrics',metri
             window_history.reference_F(end+1,1)=reference_F;
             window_history.candidate_F(end+1,1)=candidate_F;
             window_history.threshold_F(end+1,1)=threshold_F;
+            window_history.safeguard_decrease_fraction(end+1,1)=opts.safeguard_decrease_fraction;
             window_history.actual_F(end+1,1)=eval_F;
             window_history.kept_candidate(end+1,1)=keep_candidate;
             window_history.reference_source{end+1,1}=reference_source;

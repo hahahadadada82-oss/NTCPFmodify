@@ -40,6 +40,7 @@ cfg.inner_tolerance=value(s,'inner_tolerance',0.1); cfg.inner_iters=value(s,'inn
 validateattributes(cfg.inner_tolerance,{'numeric'},{'real','finite','scalar','>=',0,'<=',1});
 positive_integer(cfg.inner_iters,'inner_iters');
 cfg.check_interval=value(s,'check_interval',5); positive_integer(cfg.check_interval,'check_interval');
+cfg.safeguard_decrease_fraction=value(s,'safeguard_decrease_fraction',1);
 cfg.window_reference='certified_pg';
 cfg.gap_fraction=value(s,'gap_fraction',1e-4); cfg.recovery_threshold=value(s,'recovery_threshold',1e-8);
 cfg.lbfgs_memory=value(s,'lbfgs_memory',10); cfg.cg_max_iters=value(s,'cg_max_iters',15);

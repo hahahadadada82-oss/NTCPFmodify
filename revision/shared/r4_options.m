@@ -7,11 +7,17 @@ end
 defaults = struct('max_iters',5000,'max_time',60,'gtol',1e-8, ...
     'ftol',1e-14,'xtol',1e-10,'trace',true,'lbfgs_memory',10, ...
     'cg_max_iters',15,'cg_tol',1e-6,'store_trace_factors',false, ...
-    'stop_tolerance',1e-6);
+    'stop_tolerance',1e-6,'safeguard_decrease_fraction',1);
 names = fieldnames(defaults);
 for k = 1:numel(names)
     if ~isfield(opts,names{k}), opts.(names{k}) = defaults.(names{k}); end
 end
+theta=opts.safeguard_decrease_fraction;
+if ~(isnumeric(theta) && isreal(theta) && isscalar(theta) && isfinite(theta) && ...
+        theta>0 && theta<=1)
+    error('R4:SafeguardFraction','safeguard_decrease_fraction must lie in (0,1].');
+end
+opts.safeguard_decrease_fraction=double(theta);
 if ~isfield(opts,'max_total_iters')
     opts.max_total_iters = 100*(opts.max_iters+1);
 end

@@ -29,11 +29,13 @@ checkpoint_stopping=stopping; checkpoint_cache=current_cache;
 checkpoint_first_cache=first_cache;
 verified=X; verified_F=F0; verified_f=f0; verified_iteration=0;
 verified_stopping=stopping;
-q=settings.check_interval; t0=toc(clock_start);
+q=settings.check_interval; theta=settings.safeguard_decrease_fraction;
+t0=toc(clock_start);
 budget_endpoint=ntcpf_budget_endpoint([],X,t0,0,1,f0,F0,initial_kkt,timemax);
 check_record=zeros(1,0); checkpoint_iters=zeros(1,0);
 checkpoint_f=zeros(1,0); checkpoint_fit=zeros(1,0); checkpoint_t=zeros(1,0);
 candidate_f=zeros(1,0); reference_f=zeros(1,0);
+acceptance_threshold_f=zeros(1,0);
 checkpoint_before_f=zeros(1,0); interval_sweeps=zeros(1,0);
 objective_iters=zeros(1,0); f_trace=zeros(1,0); F_trace=zeros(1,0);
 kkt_trace=zeros(1,0); t_trace=zeros(1,0); trace_is_checkpoint=false(1,0);
@@ -175,7 +177,15 @@ for i=1:itermax
             safeguard_time=safeguard_time+toc(safeguard_clock);
             iteration_t(i)=toc(clock_start); break;
         end
-        keep_candidate=candidate_ok && F_candidate<=F_before+0.5*(F_reference-F_before);
+        if theta==1
+            % Direct comparison avoids cancellation in F_before+(F_reference-F_before).
+            acceptance_threshold=F_reference;
+            keep_candidate=candidate_ok && F_candidate<=F_reference;
+        else
+            required_decrease=theta*(F_before-F_reference);
+            acceptance_threshold=F_before-required_decrease;
+            keep_candidate=candidate_ok && F_before-F_candidate>=required_decrease;
+        end
         if ~keep_candidate
             X=B; previous_operator=B; current_cache=reference_cache;
             current_F=F_reference; current_f=f_reference;
@@ -204,6 +214,7 @@ for i=1:itermax
         checkpoint_iters(end+1)=i; checkpoint_f(end+1)=current_F;
         checkpoint_fit(end+1)=current_f; candidate_f(end+1)=F_candidate;
         reference_f(end+1)=F_reference; checkpoint_before_f(end+1)=F_before;
+        acceptance_threshold_f(end+1)=acceptance_threshold;
         interval_sweeps(end+1)=since_checkpoint; since_checkpoint=0;
         Z=X; F_checkpoint=current_F; f_checkpoint=current_f; accepted_iteration=i;
         checkpoint_stopping=stopping; checkpoint_cache=current_cache;
@@ -255,6 +266,9 @@ out.stopping_iteration=returned_iteration; out.stopping_rule=stopping.rule;
 out.stopping_check_scope='initial point and every actual outer sweep after any acceptance decision';
 out.trace_objective=true; out.requested_trace_objective=settings.trace_objective;
 out.check_interval=q; out.checkpoint_iters=checkpoint_iters;
+out.safeguard_decrease_fraction=theta;
+out.safeguard_acceptance_rule='reference_descent_fraction_v1';
+out.acceptance_threshold_f=acceptance_threshold_f;
 out.checkpoint_f=checkpoint_f; out.checkpoint_fit=checkpoint_fit; out.checkpoint_t=checkpoint_t;
 out.candidate_f=candidate_f; out.reference_f=reference_f;
 out.checkpoint_before_f=checkpoint_before_f; out.checkpoint_interval_sweeps=interval_sweeps;

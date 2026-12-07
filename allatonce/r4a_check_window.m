@@ -8,6 +8,9 @@ if nargin<1, with_native=false; end
 r4a_setup();
 plain=r4a_options(struct);
 assert(strcmp(plain.acceptance,'always') && ~plain.halpern_safeguard);
+assert(plain.safeguard_decrease_fraction==1);
+half=r4a_options(struct('safeguard_decrease_fraction',0.5));
+assert(half.safeguard_decrease_fraction==0.5);
 assert(strcmp(plain.window_reference,'certified_pg'));
 legacy=r4a_options(struct('halpern_safeguard',false,'window_reference','native'));
 assert(strcmp(legacy.window_reference,'native') && ~legacy.halpern_safeguard);
@@ -31,17 +34,32 @@ expect_error(@()r4a_options(struct('halpern_safeguard',2)),'R4A:WindowOptions');
 for q=[0,-1,1.5,NaN,Inf]
     expect_error(@()r4a_options(struct('halpern_safeguard',true,'check_interval',q)), 'R4A:WindowOptions');
 end
-% These values distinguish the half-descent rule from ordinary monotonicity.
-for candidate=[7,8,9,Inf,NaN]
+invalid_fractions={0,-1,1.1,NaN,Inf,[],[0.5,1],1i};
+for j=1:numel(invalid_fractions)
+    theta=invalid_fractions{j};
+    expect_error(@()r4a_options(struct('safeguard_decrease_fraction',theta)), ...
+        'R4:SafeguardFraction');
+    expect_error(@()r4a_window_decision(10,6,7,theta),'R4A:SafeguardFraction');
+end
+% F=7 is decreasing from 10, but is worse than the reference value 6.
+% It must be rejected by the default full-decrease policy and accepted
+% only when the historical half-decrease policy is explicitly requested.
+for candidate=[5,6,7,8,9,Inf,NaN]
     [keep,threshold]=r4a_window_decision(10,6,candidate);
-    assert(threshold==8 && keep==(isfinite(candidate) && candidate<=8));
-    actual=6; if keep, actual=candidate; end
-    assert(actual<=threshold,'R4A:CheckWindow','Fallback must recover certified descent.');
+    assert(threshold==6 && keep==(isfinite(candidate) && candidate<=6));
+    for theta=[1,0.5]
+        [keep,threshold]=r4a_window_decision(10,6,candidate,theta);
+        assert(threshold==10-4*theta && ...
+            keep==(isfinite(candidate) && candidate<=threshold));
+        actual=6; if keep, actual=candidate; end
+        assert(actual<=threshold,'R4A:CheckWindow','Fallback must recover configured reference descent.');
+    end
 end
 [keep,threshold]=r4a_window_decision(10,10,10);
 assert(keep && threshold==10);
 [keep,~]=r4a_window_decision(10,10,10+eps(10)); assert(~keep);
 [keep,~]=r4a_window_decision(1e16,1e16-2,1e16); assert(~keep);
+[keep,~]=r4a_window_decision(1e16,1e16-2,1e16,0.5); assert(~keep);
 expect_error(@()r4a_window_decision(10,11,0),'R4A:ReferenceIncrease');
 expect_error(@()r4a_window_decision(10,10+eps(10),0),'R4A:ReferenceRoundoff');
 expect_error(@()r4a_window_decision(10,Inf,0),'R4A:ReferenceNonfinite');
@@ -75,7 +93,7 @@ Y=tensorForm(dimensions,truth{1},truth{2},truth{3});
 problem=r4_problem(Y,rank,report.validation_xi);
 opts=struct('max_iters',4,'max_time',30,'stop_tolerance',0, ...
     'store_trace_factors',true,'trace',true,'halpern_safeguard',true, ...
-    'acceptance','periodic_window','check_interval',1);
+    'acceptance','periodic_window','check_interval',1,'safeguard_decrease_fraction',1);
 for b=1:numel(bases)
     for q=[1,3,9]
         opts.check_interval=q;
@@ -87,6 +105,11 @@ for b=1:numel(bases)
         assert(last_iter==opts.max_iters,'R4A:CheckWindow', ...
             'The small window check ended before its partial-window budget (%s).',result.status);
         details=result.details; history=details.window_history;
+        theta=details.safeguard_decrease_fraction;
+        assert(theta==opts.safeguard_decrease_fraction && ...
+            result.safeguard_decrease_fraction==theta && ...
+            all(history.safeguard_decrease_fraction==theta), ...
+            'R4A:CheckWindow','The saved window fraction differs from the requested policy.');
         expected=check_window_contract(result,q,last_iter); checks=numel(expected);
         assert(strcmp(result.acceptance_mode,'periodic_window') && result.halpern_safeguard);
         assert(strcmp(result.window_reference,'certified_pg') && ...
@@ -97,7 +120,7 @@ for b=1:numel(bases)
             assert(history.checkpoint_iteration(j)==checkpoint && ...
                 history.reference_iteration(j)==checkpoint+1);
             [keep,threshold]=r4a_window_decision(history.checkpoint_F(j), ...
-                history.reference_F(j),history.candidate_F(j));
+                history.reference_F(j),history.candidate_F(j),theta);
             chosen=history.reference_F(j);
             if keep, chosen=history.candidate_F(j); end
             assert(keep==history.kept_candidate(j));
@@ -120,12 +143,13 @@ for b=1:numel(bases)
             close_value(history.reference_residual_norm(j),norm(min(z,gz)));
             observed=history.checkpoint_F(j)-history.reference_F(j);
             close_value(history.reference_observed_decrease(j),observed);
-            assert(observed>=history.reference_required_decrease(j) && ...
-                history.checkpoint_F(j)-history.actual_F(j)>=0.5*observed, ...
+            [actual_passes,~]=r4a_window_decision(history.checkpoint_F(j), ...
+                history.reference_F(j),history.actual_F(j),theta);
+            assert(observed>=history.reference_required_decrease(j) && actual_passes, ...
                 'R4A:CheckWindow','The actual checkpoint failed its certified progress test.');
             close_value(history.checkpoint_F(j),Fz);
             assert(history.actual_F(j)<=threshold+64*eps*max(1,abs(threshold)), ...
-                'R4A:CheckWindow','A checkpoint failed certified half-descent.');
+                'R4A:CheckWindow','A checkpoint failed configured reference descent.');
             if strcmp(history.reference_source{j},'projected_gradient')
                 pg=max(0,z-alpha*gz);
                 pg_F=r4_objective(pg,problem);
