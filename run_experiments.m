@@ -78,10 +78,10 @@ settings.study_rank25_safeguard = false;  % false：R25仅运行不做检查的�
 settings.gap_fraction = 1e-4;
 settings.recovery_threshold = 1e-8;
 
-%% 7. inner tolerance灵敏性实验：两类、四档、每类5x5配对
+%% 7. inner tolerance灵敏性实验：规模由下面两项控制，每个字段只在此赋值一次
 settings.study_inner_cases = [2, 4];
-settings.study_inner_datasets = 5;
-settings.study_inner_starts = 5;
+settings.study_inner_datasets = 10;   % 每类10个instance
+settings.study_inner_starts = 10;     % 每个instance的10个共享初值，共100个配对
 settings.study_inner_tolerances = [0.3, 0.1, 1e-2, 1e-4];
 
 %% 8. 较高秩实验：两类、每类10x10配对
