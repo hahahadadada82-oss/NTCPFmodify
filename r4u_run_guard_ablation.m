@@ -26,7 +26,7 @@ if isfile(filename)
         isequaln(saved.plan.identity,plan.identity),'R4U:GuardAblationChanged', ...
         ['This ablation name already freezes another subset, method list, input source, ', ...
          'budget, check interval or decrease fraction. Keep those settings to resume, ', ...
-         'or use a new study_ablation_name (for example ref1_formal).']);
+         'or use a new study_ablation_name for the chosen theta and sample size.']);
     if strcmp(action,'new')
         error('R4U:GuardAblationExists', ...
             'This matching ablation already exists. Set action=''resume'' or ''analyze'': %s',filename);
@@ -246,7 +246,7 @@ for k=1:numel(files)
         recorded=true;
     end
     assert(recorded,'R4U:GuardAblationRunFraction', ...
-        'Result lacks decrease-fraction metadata; do not label an old half-descent run as ref1: %s',path);
+        'Result lacks decrease-fraction metadata; do not relabel results under another theta: %s',path);
 end
 for d=1:cfg.datasets
     for j=1:cfg.starts
@@ -334,8 +334,9 @@ if ~isempty(x), value=median(x); end
 end
 
 function print_plan(plan)
-fprintf('\nReference-dominating safeguard ablation: %s\n',plan.ablation_name);
-fprintf('Acceptance: F(candidate) <= F(reference), fraction=1. KKT is checked at every actual iterate.\n');
+fprintf('\nReference-decrease safeguard ablation: %s\n',plan.ablation_name);
+fprintf(['Acceptance: F(checkpoint)-F(candidate) >= theta*[F(checkpoint)-F(reference)], ', ...
+    'theta=%.12g. KKT is checked at every actual iterate.\n'],plan.safeguard_decrease_fraction);
 fprintf('Original screen inputs only; ALL solver results are computed with the new source.\n');
 fprintf('Only selected AHALS-Halpern methods are included; standalone controls remain in the original study.\n');
 fprintf('%d jobs; %d planned solver runs; %.2f nominal cap-hours (not a runtime prediction).\n', ...

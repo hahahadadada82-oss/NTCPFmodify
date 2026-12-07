@@ -68,7 +68,7 @@ settings.gn_delta = [];
 %% 6. Safeguard policy and offline analysis thresholds
 settings.check_interval = 5;             % Window length when enabled; this does not disable checking
 settings.study_q_values = 5;             % Window lengths for the dedicated safeguard stages
-settings.safeguard_decrease_fraction = 1; % Compare against the full reference decrease when guarded
+settings.safeguard_decrease_fraction = 1; % Fixed theta in (0,1]; choose any positive fraction
 settings.study_inner_safeguard = false;   % Every inner-tolerance supplement is unchecked
 settings.study_rank25_safeguard = false;  % Only unchecked rank-25 jobs are scheduled
 % Planning and execution both verify these supplementary OFF settings.

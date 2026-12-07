@@ -1,5 +1,5 @@
 function plan = r4u_guard_ablation_plan(settings,root)
-%R4U_GUARD_ABLATION_PLAN Fresh, exactly paired reference-dominating ablation.
+%R4U_GUARD_ABLATION_PLAN Fresh, exactly paired reference-decrease ablation.
 % Reuse the original screen's Y/Utrue/U0, never its solver results. The
 % original complete per-case selections are preserved; this stage explicitly
 % keeps only their AHALS-Halpern configurations. Only the requested q values
@@ -20,9 +20,8 @@ assert(~isempty(regexp(name,'^[A-Za-z0-9][A-Za-z0-9_-]*$','once')), ...
     'study_ablation_name must use letters, digits, underscores or hyphens.');
 theta=value(settings,'safeguard_decrease_fraction',1);
 assert(isnumeric(theta) && isreal(theta) && isscalar(theta) && ...
-    isfinite(theta) && theta==1,'R4U:GuardAblationFraction', ...
-    ['This ablation requires safeguard_decrease_fraction=1: the accelerated ', ...
-     'candidate must have objective no greater than the reference point.']);
+    isfinite(theta) && theta>0 && theta<=1,'R4U:GuardAblationFraction', ...
+    'safeguard_decrease_fraction (theta) must be a real finite scalar in (0,1].');
 datasets=value(settings,'study_ablation_datasets',3);
 starts=value(settings,'study_ablation_starts',3);
 positive_integer(datasets,'study_ablation_datasets');
@@ -131,12 +130,15 @@ end
 
 function job=make_job(cfg,guarded,q,mode,directory,off_dir)
 cfg.halpern_safeguard=logical(guarded); cfg.check_interval=double(q);
-cfg.suite=['safeguard_ablation_',cfg.study_case_tag,'_',mode,'_ref1'];
+% Preserve the historical ref1 tag for theta=1; other fixed fractions
+% have their own descriptive tag. The manifest also freezes the exact value.
+theta_tag=['ref',strrep(strrep(sprintf('%.15g',cfg.safeguard_decrease_fraction),'.','p'),'-','m')];
+cfg.suite=['safeguard_ablation_',cfg.study_case_tag,'_',mode,'_',theta_tag];
 cfg.output_dir=directory; cfg=r4a_options(cfg);
 specs=repmat(r4a_method_spec(cfg.methods{1}),1,numel(cfg.methods));
 for j=1:numel(cfg.methods), specs(j)=r4a_method_spec(cfg.methods{j}); end
 cfg.method_specs=specs;
-job=job_template(); job.key=[cfg.study_case_tag,'_',mode,'_ref1'];
+job=job_template(); job.key=[cfg.study_case_tag,'_',mode,'_',theta_tag];
 job.case_id=cfg.study_case_id; job.case_tag=cfg.study_case_tag;
 job.mode=mode; job.cfg=cfg; job.source_dir=cfg.source_class_dir;
 job.off_dir=off_dir;

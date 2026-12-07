@@ -136,7 +136,7 @@ Use this route when measuring safeguard overhead and behavior with newly timed O
 ```matlab
 settings.study_stage = 'safeguard_ablation';
 settings.action = 'new';
-settings.study_ablation_name = 'ref1_q5_q10';
+settings.study_ablation_name = 'theta1_q5_q10';
 settings.study_ablation_datasets = 3;
 settings.study_ablation_starts = 3;
 settings.study_q_values = [5,10];
@@ -145,7 +145,9 @@ settings.safeguard_decrease_fraction = 1;
 
 The ablation selects only the AHALS-Halpern methods from each case list. It imports the exact screen tensors and initial factors, then computes one fresh unchecked arm and a fresh guarded arm for each requested interval. It does not copy old solver timings. Only the requested intervals are scheduled. Increase the independent ablation counts to 10 and 10 for the complete paired bank, using a new ablation name when changing a frozen configuration.
 
-The comparison requires the full reference decrease: the accepted accelerated candidate must have objective no larger than the reference point. With `safeguard_decrease_fraction=1`, there is no half-decrease relaxation.
+The safeguard parameter `settings.safeguard_decrease_fraction` is a **prescribed fixed real scalar theta in (0,1]** for each run. The acceptance condition is `F(checkpoint)-F(candidate) >= theta * (F(checkpoint)-F(reference))`. The examples above use theta=1 only as a configurable default; smaller positive fractions are allowed. Rejection selects the reference point. The chosen theta is recorded in the job configuration, manifest, console plan, and `guard_ablation_summary.csv`. Use a distinct `study_ablation_name` for every changed fraction, for example `theta0p7_q10`. Do not reuse a former ablation directory under a different theta. The older theta=1 job identifiers are retained for historical analysis.
+
+The numerical update kernels already support the parameter and are unchanged. A fixed positive theta preserves the reference-descent convergence argument, under its original assumptions; it does not guarantee recovery of all true components. The unchecked arm has no safeguard and no convergence guarantee from that argument.
 
 Results are under `allatonce/results/safeguard_ablation/<selection_name>/<ablation_name>/`. Read `guard_ablation_summary.csv` and `guard_ablation_by_run.csv` for the paired OFF/ON comparison. Use the per-arm `safeguard_summary.csv` and `safeguard_by_run.csv` for actual completed checks and rejections. Evaluate rejection rates together with KKT success, paired time comparisons, and endpoint quality; a low rejection rate alone does not establish global acceleration or convergence of an unchecked variant.
 

@@ -30,8 +30,8 @@ for k=1:numel(plan.jobs)
         all(strcmp({cfg.method_specs.base_method},'AHALS')) && ...
         isempty(plan.jobs(k).reuse_methods) && cfg.resume && ...
         cfg.share_source_instances && ~cfg.store_trace_factors && ...
-        cfg.safeguard_decrease_fraction==1, ...
-        'R4U:GuardAblationCheck','A fresh, compact, reference-dominating H-only job is required.');
+        cfg.safeguard_decrease_fraction==s.safeguard_decrease_fraction, ...
+        'R4U:GuardAblationCheck','A fresh, compact H-only job with the configured decrease fraction is required.');
 end
 checks.explicit_method_scope=true;
 fields={'cases','seed','datasets','starts','xi','normalize_data','max_time', ...
@@ -71,8 +71,30 @@ assert(two.planned_solver_runs==135 && numel(two.jobs)==6 && isequal(two.q_value
 checks.formal_and_multiperiod_counts=true;
 bad=s; bad.study_ablation_datasets=11;
 expect_error(@()r4u_guard_ablation_plan(bad,root),'R4U:GuardAblationSubset');
-bad=s; bad.safeguard_decrease_fraction=.5;
-expect_error(@()r4u_guard_ablation_plan(bad,root),'R4U:GuardAblationFraction');
+% The caller selects a fixed theta in (0,1]; no particular interior
+% value is privileged. Check both arms, names and frozen exact identity.
+for theta=[eps,.17,.37,.5,.95,1]
+    fraction=s; fraction.safeguard_decrease_fraction=theta;
+    candidate=r4u_guard_ablation_plan(fraction,root);
+    assert(candidate.safeguard_decrease_fraction==theta && ...
+        candidate.identity.safeguard_decrease_fraction==theta && ...
+        all(arrayfun(@(j)j.cfg.safeguard_decrease_fraction==theta,candidate.jobs)) && ...
+        candidate.planned_solver_runs==plan.planned_solver_runs, ...
+        'R4U:GuardAblationCheck','The selected theta must reach every paired job unchanged.');
+    if theta==1
+        assert(isequaln(candidate.identity,plan.identity), ...
+            'R4U:GuardAblationCheck','Historical theta=1 plan identity must be preserved.');
+    else
+        assert(~isequaln(candidate.identity,plan.identity) && ...
+            ~isequal({candidate.jobs.key},{plan.jobs.key}), ...
+            'R4U:GuardAblationCheck','Distinct theta settings need distinct job identities.');
+    end
+end
+for invalid={0,-.1,1.01,Inf,NaN,[],[.2 .3],.5+1i,'0.5'}
+    bad=s; bad.safeguard_decrease_fraction=invalid{1};
+    expect_error(@()r4u_guard_ablation_plan(bad,root),'R4U:GuardAblationFraction');
+end
+checks.configurable_fraction=true;
 bad=s; bad.study_methods_by_case.C04={'HER'};
 expect_error(@()r4u_guard_ablation_plan(bad,root),'R4U:GuardAblationMethods');
 checks.scope_validation=true;
@@ -93,6 +115,9 @@ expect_error(@()silent_run(changed,root,changed_plan),'R4U:GuardAblationChanged'
 changed=s; changed.action='resume'; changed.study_q_values=[5 10];
 changed_plan=r4u_guard_ablation_plan(changed,root);
 expect_error(@()silent_run(changed,root,changed_plan),'R4U:GuardAblationChanged');
+changed=s; changed.action='resume'; changed.safeguard_decrease_fraction=.37;
+changed_plan=r4u_guard_ablation_plan(changed,root);
+expect_error(@()silent_run(changed,root,changed_plan),'R4U:GuardAblationChanged');
 expect_error(@()silent_run(s,root,plan),'R4U:GuardAblationExists');
 loaded=load(fullfile(plan.stage_directory,'ablation_manifest.mat'),'plan');
 assert(isequaln(loaded.plan.identity,plan.identity),'R4U:GuardAblationCheck', ...
@@ -103,7 +128,7 @@ report=struct('passed',all(structfun(@(x)logical(x),checks)), ...
     'nominal_formal_runs',1000, ...
     'scope','Planner, input-preflight and resume-identity checks only; no numerical solver ran.');
 assert(report.passed,'R4U:GuardAblationCheck','A guard ablation check failed.');
-fprintf('Reference-dominating ablation checks passed: H-only scope, exact q list, paired subsets and frozen provenance; no solver ran.\n');
+fprintf('Reference-decrease ablation checks passed: configurable theta, H-only scope, exact q list, paired subsets and frozen provenance; no solver ran.\n');
 end
 
 function s=fixture_settings(folder)
