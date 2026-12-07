@@ -100,7 +100,20 @@ for k=1:numel(plan.jobs)
 end
 report.states=states;
 if ~strcmp(plan.stage,'median')
-    report.summary=analyze_by_case(all_plan);
+    summary_plan=all_plan;
+    if strcmp(plan.stage,'inner')
+        % A removed tolerance is no longer requested, even if its interrupted
+        % job remains in the stage ledger. Do not use a partial rerun as the
+        % old screen baseline or let an omitted job empty common-success sets.
+        requested_deltas=unique(arrayfun(@(j)j.cfg.inner_tolerance,plan.jobs));
+        include=arrayfun(@(j)ismember(j.cfg.inner_tolerance,requested_deltas),all_plan.jobs);
+        summary_plan.jobs=all_plan.jobs(include);
+        summary_plan.cfgs={summary_plan.jobs.cfg};
+        summary_plan.case_ids=unique([summary_plan.jobs.case_id],'stable');
+        fprintf('[study inner] Summary uses only requested tolerances: %s.\n', ...
+            mat2str(requested_deltas));
+    end
+    report.summary=analyze_by_case(summary_plan);
     compare_available_pairs(all_plan);
 end
 
