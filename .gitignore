@@ -15,3 +15,11 @@ revision/results/
 patch_backups/
 revision/validation/*_results.json
 revision/validation/*_evidence.json
+
+# Local data, results, external solvers and generated native interfaces
+dataset/
+allatonce/results/
+allatonce/generated/
+Tensorlab/
+tensorlab/
+L-BFGS-B-C*/

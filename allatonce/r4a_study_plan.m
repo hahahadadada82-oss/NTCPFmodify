@@ -1,13 +1,11 @@
 function plan = r4a_study_plan(s,root)
-%R4A_STUDY_PLAN Read-only plan for the ordered reviewer-4 experiment stages.
-% All editable choices are supplied by run_experiments.m. No solver, MEX,
-% data generation, output directory creation or automatic winner selection.
+%R4A_STUDY_PLAN Read-only configuration builder for the six paper cases.
+% Planning does not build a native interface or write experiment files.
 if nargin<2 || isempty(root), root=fileparts(fileparts(mfilename('fullpath'))); end
 r4a_setup();
 assert(isstruct(s) && isscalar(s),'R4A:StudySettings','Supply one settings structure.');
 stage=lower(char(value(s,'study_stage','screen')));
-assert(any(strcmp(stage,{'screen','safeguard','main','inner','rank25','median'})), ...
-    'R4A:StudyStage','Use screen, safeguard, main, inner, rank25 or median.');
+assert(strcmp(stage,'screen'),'R4A:StudyStage','This helper builds the paper screen configurations.');
 name=char(value(s,'study_name','paper_revision_6classes_v1'));
 assert(~isempty(regexp(name,'^[A-Za-z0-9][A-Za-z0-9_-]*$','once')), ...
     'R4A:StudyName','study_name must contain only letters, digits, underscore or hyphen.');
@@ -15,9 +13,7 @@ base=char(value(s,'study_root',''));
 if isempty(base), base=fullfile(root,'allatonce','results','studies');
 elseif ~java.io.File(base).isAbsolute(), base=fullfile(root,base); end
 study_root=fullfile(base,name);
-dirs=struct('screen','01_screen','safeguard','02_safeguard', ...
-    'main','03_main','inner','04_inner','rank25','05_rank25','median','06_median');
-stage_root=fullfile(study_root,dirs.(stage));
+stage_root=fullfile(study_root,'01_screen');
 defaults=r4a_class1_config('paper');
 cfg=defaults;
 cfg.cases.dims=reshape(value(s,'dims',[200 200 200]),1,[]);
@@ -60,108 +56,21 @@ noise_distribution=lower(char(value(s,'study_noise_distribution','gaussian')));
 assert(any(strcmp(noise_distribution,{'gaussian','half-normal'})), ...
     'R4A:StudyNoise','Use gaussian or half-normal; the current Gaussian generator does not clip observations.');
 controls={'AHALS','HER','GN','L-BFGS-B'};
-selected=normalize_selection(value(s,'study_selected_methods',{}));
-if ~strcmp(stage,'screen')
-    assert(~isempty(selected),'R4A:StudySelection', ...
-        'Review the screen tau plots, then explicitly fill study_selected_methods. No variant is chosen automatically.');
-end
 include_hc=logical_scalar(value(s,'study_include_hc',true),'study_include_hc');
 screen=r4a_method_ids({'AHALS'});
 if include_hc, screen{end+1}='AHALS-HC-N-BF'; end
 screen=unique([screen,controls],'stable');
-q_values=reshape(value(s,'study_q_values',cfg.check_interval),1,[]);
-validateattributes(q_values,{'numeric'},{'real','finite','vector','integer','positive'});
-q_values=unique(q_values,'stable');
-if ~ismember(cfg.check_interval,q_values), q_values=[cfg.check_interval,q_values]; end
-rank_high=value(s,'study_rank',25); positive_integer(rank_high,'study_rank');
-if strcmp(stage,'rank25')
-    assert(all(cfg.cases.dims>=rank_high),'R4A:StudyRank','Dimensions must be at least study_rank.');
-end
-inner_deltas=reshape(value(s,'study_inner_tolerances',[1 .3 .1 .01 1e-4]),1,[]);
-validateattributes(inner_deltas,{'numeric'},{'real','finite','vector','nonempty','>=',0,'<=',1});
-assert(numel(unique(inner_deltas))==numel(inner_deltas),'R4A:StudyInner','Do not repeat inner tolerances.');
-inner_datasets=value(s,'study_inner_datasets',5); inner_starts=value(s,'study_inner_starts',5);
-positive_integer(inner_datasets,'study_inner_datasets'); positive_integer(inner_starts,'study_inner_starts');
-if strcmp(stage,'inner')
-    assert(inner_datasets<=cfg.datasets && inner_starts<=cfg.starts,'R4A:StudyInner', ...
-        'Inner sensitivity uses a subset of screen pairs; its counts cannot exceed datasets/starts.');
-end
 requested=value(s,'study_case_ids',[]);
 if isempty(requested), requested=1:6; end
 validateattributes(requested,{'numeric'},{'real','finite','vector','integer','>=',1,'<=',6});
 requested=unique(reshape(requested,1,[]),'stable');
 ids=requested;
-if strcmp(stage,'rank25'), ids=intersect([3 4 5 6],requested,'stable'); end
-if strcmp(stage,'inner')
-    inner_cases=reshape(value(s,'study_inner_cases',[1 3 4 6]),1,[]);
-    validateattributes(inner_cases,{'numeric'},{'real','finite','vector','integer','>=',1,'<=',6});
-    ids=intersect(inner_cases,requested,'stable');
-end
-if strcmp(stage,'median')
-    ids=value(s,'study_median_case',1); positive_integer(ids,'study_median_case');
-    assert(ismember(ids,1:6),'R4A:StudyMedian','study_median_case must be 1..6.');
-end
 assert(~isempty(ids),'R4A:StudyCases','No cases selected for this stage.');
 jobs=repmat(job_template(),0,1);
 for id=ids
     current=case_cfg(cfg,id,cfg.cases.rank,zero_fraction,noisy_levels,noise_distribution);
-    source=fullfile(study_root,dirs.screen,current.study_case_tag);
-    switch stage
-        case 'screen'
-            current.methods=screen; current.halpern_safeguard=false;
-            jobs(end+1,1)=make_job(current,stage,stage_root,'','',{},''); %#ok<AGROW>
-        case 'safeguard'
-            for q=q_values
-                c=current; c.methods=[controls,selected]; c.halpern_safeguard=true; c.check_interval=q;
-                reuse=controls; if q~=cfg.check_interval, reuse={}; end
-                jobs(end+1,1)=make_job(c,stage,fullfile(stage_root,sprintf('q%03d',q)), ...
-                    source,source,reuse,''); %#ok<AGROW>
-            end
-        case 'main'
-            current.methods=[controls,selected]; current.halpern_safeguard=false;
-            jobs(end+1,1)=make_job(current,stage,stage_root,source,source,current.methods,''); %#ok<AGROW>
-        case 'inner'
-            for delta=inner_deltas
-                c=current; c.methods=[{'AHALS','HER'},selected]; c.halpern_safeguard=true;
-                c.datasets=inner_datasets; c.starts=inner_starts; c.inner_tolerance=delta;
-                reuse_dir=''; reuse={};
-                if delta==cfg.inner_tolerance
-                    reuse_dir=fullfile(study_root,dirs.safeguard,sprintf('q%03d',cfg.check_interval),c.study_case_tag);
-                    reuse=c.methods;
-                end
-                jobs(end+1,1)=make_job(c,stage,fullfile(stage_root,['delta_',number_tag(delta)]), ...
-                    source,reuse_dir,reuse,''); %#ok<AGROW>
-            end
-        case 'rank25'
-            current=case_cfg(cfg,id,rank_high,zero_fraction,noisy_levels,noise_distribution);
-            current.methods=[controls,selected]; current.halpern_safeguard=true;
-            on=make_job(current,stage,fullfile(stage_root,sprintf('on_q%03d',cfg.check_interval)), ...
-                '','',{},'');
-            jobs(end+1,1)=on; %#ok<AGROW>
-            current.halpern_safeguard=false;
-            jobs(end+1,1)=make_job(current,stage,fullfile(stage_root,'off'), ...
-                on.cfg.output_dir,on.cfg.output_dir,controls,on.key); %#ok<AGROW>
-        case 'median'
-            from=lower(char(value(s,'study_median_source','main')));
-            assert(any(strcmp(from,{'screen','main','safeguard','rank25_on','rank25_off'})), ...
-                'R4A:StudyMedian','Use main, screen, safeguard, rank25_on or rank25_off.');
-            if startsWith(from,'rank25')
-                assert(ismember(id,[3 4 5 6]),'R4A:StudyMedian','Rank25 stages contain cases3..6.');
-                current=case_cfg(cfg,id,rank_high,zero_fraction,noisy_levels,noise_distribution);
-            end
-            current.methods=[controls,selected]; current.halpern_safeguard=false;
-            switch from
-                case 'screen', source=fullfile(study_root,dirs.screen,current.study_case_tag);
-                case 'main', source=fullfile(study_root,dirs.main,current.study_case_tag);
-                case 'safeguard'
-                    source=fullfile(study_root,dirs.safeguard,sprintf('q%03d',cfg.check_interval),current.study_case_tag);
-                case 'rank25_on'
-                    source=fullfile(study_root,dirs.rank25,sprintf('on_q%03d',cfg.check_interval),current.study_case_tag);
-                case 'rank25_off', source=fullfile(study_root,dirs.rank25,'off',current.study_case_tag);
-            end
-            job=make_job(current,stage,fullfile(stage_root,from),source,'',{},'');
-            job.operation='median'; jobs(end+1,1)=job; %#ok<AGROW>
-    end
+    current.methods=screen; current.halpern_safeguard=false;
+    jobs(end+1,1)=make_job(current,stage,stage_root,'','',{},''); %#ok<AGROW>
 end
 % This contract excludes manual selection, stage filters, and sensitivity
 % grids. Every saved job separately freezes its complete solver settings.
@@ -187,8 +96,7 @@ end
 plan=struct('schema','reviewer4_ordered_study_v1','stage',stage,'study_name',name, ...
     'root_directory',study_root,'stage_directory',stage_root,'jobs',jobs, ...
     'cfgs',{{jobs.cfg}},'required_bases',{unique(bases,'stable')}, ...
-    'protocol',protocol,'selected_methods',{selected},'case_ids',ids, ...
-    'q_values',q_values,'nominal_result_count',nominal,'planned_solver_runs',fresh, ...
+    'protocol',protocol,'case_ids',ids,'nominal_result_count',nominal,'planned_solver_runs',fresh, ...
     'nominal_cap_hours',fresh*cfg.max_time/3600, ...
     'selection_policy','Manual selection after screen; no automatic winner.', ...
     'quality_policy','Raw unregularized endpoint objective; noisy cases additionally report factor recovery.');
@@ -230,19 +138,6 @@ end
 function job=job_template()
 job=struct('key','','case_id',0,'case_tag','','operation','solve','cfg',struct(), ...
     'source_dir','','reuse_dir','','reuse_methods',{{}},'dependency','');
-end
-
-function selected=normalize_selection(selected)
-if ischar(selected) || isstring(selected), selected=cellstr(selected); end
-assert(iscell(selected),'R4A:StudySelection','study_selected_methods must be a cell array.');
-selected=reshape(selected,1,[]);
-for k=1:numel(selected)
-    spec=r4a_method_spec(selected{k});
-    assert(spec.is_halpern && strcmp(spec.base_method,'AHALS'), ...
-        'R4A:StudySelection','Select AHALS-Halpern variants; baselines are added automatically.');
-    selected{k}=spec.id;
-end
-assert(numel(unique(selected))==numel(selected),'R4A:StudySelection','Do not repeat variants or HC aliases.');
 end
 
 function result=value(s,name,fallback)

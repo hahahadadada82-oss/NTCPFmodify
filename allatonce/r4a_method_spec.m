@@ -1,8 +1,8 @@
 function spec = r4a_method_spec(method)
 %R4A_METHOD_SPEC Unified solver and anchored Halpern configuration.
-% Examples: AHALS, HER, AHALS-HFA-N-BF, GN-HFA-N-BF, L-BFGS-B-HFB-R-AF.
+% Examples: AHALS, HER, GN, L-BFGS-B and AHALS-HFA-N-BF.
 % Bare historical Halpern IDs are AHALS aliases. HC is represented once,
-% with the explicit label ENGINE-HC-N-BF; all HC aliases collapse to it.
+% with the explicit label AHALS-HC-N-BF; all HC aliases collapse to it.
 if isstring(method) && isscalar(method), method=char(method); end
 if ~ischar(method) || ~isrow(method) || isempty(strtrim(method))
     error('R4A:Method','Supply one method ID as a character row or scalar string.');
@@ -16,9 +16,9 @@ if any(strcmp(id,{'AHALS','HER','GN','L-BFGS-B'}))
     spec.base_method=id;
     return;
 end
-parts=regexp(id,'^(AHALS|GN|L-BFGS-B)-(HC|HA|HFA|HFB)-(N|E|R)-(BF|AF)$','tokens','once');
+parts=regexp(id,'^(AHALS)-(HC|HA|HFA|HFB)-(N|E|R)-(BF|AF)$','tokens','once');
 if isempty(parts)
-    hc=regexp(id,'^(AHALS|GN|L-BFGS-B)-HC$','tokens','once');
+    hc=regexp(id,'^(AHALS)-HC$','tokens','once');
     if ~isempty(hc), parts={hc{1},'HC','N','BF'}; end
 end
 if isempty(parts) && ~isempty(regexp(id,'^(HC|HA|HFA|HFB)(-|$)','once'))
@@ -27,7 +27,7 @@ if isempty(parts) && ~isempty(regexp(id,'^(HC|HA|HFA|HFB)(-|$)','once'))
 end
 if isempty(parts)
     error('R4A:Method', ...
-        'Unknown ID %s. Use AHALS/HER/GN/L-BFGS-B or ENGINE-HFA-N-BF style identifiers.',id);
+        'Unknown ID %s. Use AHALS/HER/GN/L-BFGS-B or AHALS-HFA-N-BF style identifiers.',id);
 end
 spec.base_method=parts{1}; spec.stepmethod=parts{2};
 spec.modification=parts{3}; spec.history=parts{4};

@@ -1,12 +1,10 @@
 function ids = r4a_method_ids(base_methods)
-%R4A_METHOD_IDS Two native baselines and 18 dynamic Halpern variants each.
-% HA/HFA/HFB x N/E/R x BF/AF. HC is deliberately not in this experiment.
-% r4a_method_ids('GN') returns only that engine's 19 configurations.
-if nargin==0 || isempty(base_methods), base_methods={'GN','L-BFGS-B'}; end
+%R4A_METHOD_IDS AHALS and its 18 dynamical Halpern variants.
+% The screen adds the other three controls and one HC representative.
+if nargin==0 || isempty(base_methods), base_methods={'AHALS'}; end
 if ischar(base_methods) || isstring(base_methods), base_methods=cellstr(base_methods); end
-if ~iscell(base_methods) || isempty(base_methods)
-    error('R4A:Methods','Select GN and/or L-BFGS-B.');
-end
+assert(iscell(base_methods) && numel(base_methods)==1 && strcmpi(base_methods{1},'AHALS'), ...
+    'R4A:Methods','Halpern variants are implemented for the AHALS paper benchmark only.');
 variants={};
 for family={'HA','HFA','HFB'}
     for modification={'N','E','R'}

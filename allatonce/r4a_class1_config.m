@@ -1,7 +1,7 @@
 function cfg = r4a_class1_config(scale)
 %R4A_CLASS1_CONFIG Custom larger, more collinear Class 1 extension.
 % 'pilot': one 200x200x200 instance at pairwise cosine 0.95, three starts.
-% 'paper': ten instances, ten starts, all 38 configurations by default.
+% 'paper': ten instances, ten starts, the paper numerical settings.
 % This is distinct from the original paper Class 1 (50^3, mean cosine 0.8).
 if nargin<1 || isempty(scale), scale='pilot'; end
 r4a_setup();
@@ -19,7 +19,7 @@ cfg.max_time=60;
 cfg.max_iters=1000;
 cfg.stop_tolerance=1e-6;
 cfg.kkt_target=cfg.stop_tolerance;
-cfg.halpern_safeguard=true; % Certified checkpoints and native-failure recovery for H variants.
+cfg.halpern_safeguard=true; % Periodic AHALS reference-column check.
 cfg.check_interval=5;       % q; KKT is still checked at EVERY actual iterate.
 cfg.window_reference='certified_pg'; % Required for new safeguarded runs; native is historical only.
 cfg.store_trace_factors=false; % Scalar histories, initial/final factors only.
@@ -30,7 +30,7 @@ cfg.normalize_data=false;
 cfg.gap_fraction=1e-4;
 cfg.recovery_threshold=1e-8;
 cfg.variant_selection='Explicit user choice; no automatic best-variant selection.';
-cfg.operator_definition='One accepted full-variable native update followed by Halpern.';
+cfg.operator_definition='Alternating block updates with optional Halpern acceleration.';
 switch lower(char(scale))
     case 'pilot'
         cfg.datasets=1; cfg.starts=3;

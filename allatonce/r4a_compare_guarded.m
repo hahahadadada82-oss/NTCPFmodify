@@ -78,7 +78,6 @@ for k=1:numel(methods)
 end
 summary=struct2table(rows);
 writetable(summary,fullfile(outdir,'guard_comparison_summary.csv'));
-plot_ratios(pairs,methods,outdir);
 report=struct('pairs',pairs,'summary',summary,'on_directory',on_dir, ...
     'off_directory',off_dir,'output_directory',outdir, ...
     'same_actual_inputs_verified',true, ...
@@ -182,31 +181,6 @@ row=struct('method','','pairs',0,'on_success',0,'off_success',0, ...
     'time_ratio_q75',NaN,'finite_f_data_pairs',0,'f_data_difference_q25',NaN, ...
     'f_data_difference_median',NaN,'f_data_difference_q75',NaN, ...
     'finite_factor_direction_pairs',0,'factor_direction_difference_median',NaN);
-end
-
-function plot_ratios(pairs,methods,outdir)
-fig=figure('Visible','off','Color','w','Units','centimeters', ...
-    'Position',[2,2,25,max(12,5+0.6*numel(methods))]);
-cleanup=onCleanup(@()close(fig)); %#ok<NASGU>
-ax=axes(fig); hold(ax,'on'); labels=cell(size(methods)); colors=lines(numel(methods));
-for k=1:numel(methods)
-    p=pairs(strcmp(pairs.method,methods{k}),:);
-    good=isfinite(p.time_ratio_on_over_off) & p.time_ratio_on_over_off>0;
-    values=p.time_ratio_on_over_off(good);
-    labels{k}=sprintf('%s  [joint successes %d/%d]',methods{k},sum(p.both_success),height(p));
-    if isempty(values), continue; end
-    offsets=linspace(-0.15,0.15,numel(values)).';
-    scatter(ax,values,k+offsets,18,colors(k,:),'filled','MarkerFaceAlpha',0.5);
-    q=percentiles(values,[0.25,0.5,0.75]);
-    plot(ax,q([1,3]),[k,k],'-','Color',colors(k,:),'LineWidth',3);
-    plot(ax,q(2),k,'ko','MarkerFaceColor','w');
-end
-xline(ax,1,'k:'); set(ax,'XScale','log','YDir','reverse','YTick',1:numel(methods), ...
-    'YTickLabel',labels,'TickLabelInterpreter','none','FontSize',9);
-ylim(ax,[0.5,numel(methods)+0.5]); grid(ax,'on');
-xlabel(ax,'Time to KKT: guarded / unchecked (>1 means guarded takes longer)');
-title(ax,'Paired safeguard overhead and trajectory effect; failures reported in CSV','FontSize',10);
-exportgraphics(fig,fullfile(outdir,'guard_comparison_time_ratio.pdf'),'ContentType','vector');
 end
 
 function values=percentiles(x,probabilities)

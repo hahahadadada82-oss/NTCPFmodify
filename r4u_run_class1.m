@@ -1,8 +1,7 @@
 function outdir = r4u_run_class1(cfg)
 %R4U_RUN_CLASS1 Explicit-method paired driver using unchanged numerical solvers.
-% Root-level derivative of r4a_run_class1: a control is optional in the
-% requested method list. All numerical calls, pairing and provenance checks
-% are retained; this driver has an additional independent source identity.
+% Uses the native controls and block kernels without changing their updates.
+% The driver has a separate saved source fingerprint.
 % cfg.source_class_dir optionally imports its actual Y, Utrue and saved U0.
 % Solver results are always recomputed into a new output directory.
 root=r4a_setup();
@@ -148,6 +147,13 @@ for d=1:cfg.datasets
                 previous.dataset==d && previous.start==j && previous.class_id==1, ...
                 'Original run identifiers/U0 do not match %s.',id);
             U0=previous.U0;
+            original_init=fullfile(cfg.source_class_dir,'initials',[id,'.mat']);
+            if isfile(original_init)
+                paired_init=load(original_init,'U0','init_seed');
+                assert(isfield(paired_init,'U0') && isequaln(paired_init.U0,U0) && ...
+                    (~isfield(paired_init,'init_seed') || paired_init.init_seed==init_seed), ...
+                    'R4U:SourceStart','The saved initialization and source run disagree for %s.',id);
+            end
             provenance=struct('mode','imported','file',imported,'sha256',rr2_file_sha256(imported));
             save(initfile,'U0','init_seed','provenance','-v7');
             clear loaded previous;

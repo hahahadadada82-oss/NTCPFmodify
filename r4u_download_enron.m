@@ -1,0 +1,272 @@
+function report = r4u_download_enron(data_root,ref)
+%R4U_DOWNLOAD_ENRON Restore the archived Enron raw CSV Git LFS object.
+% Uses HTTPS and curl with exact SHA-256 and byte verification. An existing
+% full payload is never replaced; failed partial transfers can be resumed.
+% This does not build the tensor; run_real_paper10 performs that separately.
+if nargin<2 || isempty(ref), ref='reviewer4-cleanup-20261207'; end
+assert((ischar(data_root) && isrow(data_root)) || ...
+       (isstring(data_root) && isscalar(data_root)), ...
+       'data_root must be one folder path.');
+data_root=char(data_root);
+assert(~isempty(data_root),'Supply data_root explicitly.');
+if isfolder(data_root)
+    [ok,info]=fileattrib(data_root);
+else
+    [ok,msg]=mkdir(data_root);
+    assert(ok,'Cannot create dataset directory: %s.',msg);
+    [ok,info]=fileattrib(data_root);
+end
+assert(ok,'Cannot resolve dataset directory: %s.',data_root);
+data_root=info.Name;
+assert((ischar(ref) && isrow(ref)) || (isstring(ref) && isscalar(ref)), ...
+    'GitHub download_ref must be one branch, tag or commit SHA.');
+ref=char(ref);
+% No shell command or user-controlled URL. A slash-containing ref can be
+% specified using the exact commit SHA instead.
+assert(~isempty(regexp(ref,'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$','once')), ...
+    'Invalid download_ref; use a simple branch/tag name or its commit SHA.');
+
+name='enron';
+expected_bytes=1426122219;
+expected_sha='a605f0a2ca4a4feaa557eb0f2be825914906dca816066d7e58983e7e2e8bd274';
+url=sprintf(['https://media.githubusercontent.com/media/' ...
+             'hahahadadada82-oss/NTCPFmodify/%s/emails.csv'],ref);
+target=fullfile(data_root,'emails.csv');
+report=struct('dataset',name,'target',target,'remote_url',url, ...
+    'expected_bytes',expected_bytes,'expected_sha256',expected_sha,'status','');
+assert(usejava('jvm'), ...
+    'Run MATLAB with its JVM enabled for streaming SHA-256 and safe curl invocation.');
+
+state=target_state(target,expected_bytes,expected_sha);
+if strcmp(state,'verified')
+    report.status='already_verified';
+    fprintf('%s: existing actual data verified (%g bytes).\n',name,expected_bytes);
+    return
+end
+
+partial=[target '.download.part'];
+if isfolder(partial), error('R4U:DownloadPartialPath','Partial path is a folder: %s.',partial); end
+% A complete verified partial can be installed without another request.
+% Incomplete genuine transfers are resumed; invalid complete payloads
+% or accidental pointer responses are quarantined, never trusted.
+b=file_size(partial);
+if isfile(partial)
+    if b==expected_bytes
+        if strcmpi(file_sha256(partial),expected_sha)
+            install_verified(partial,target,expected_bytes,expected_sha);
+            report.status='installed_verified_partial';
+            fprintf('%s: installed previously completed verified transfer.\n',name);
+            return
+        else
+            quarantine(partial,'complete partial failed expected SHA-256');
+            b=0;
+        end
+    elseif b>expected_bytes || is_lfs_pointer(partial)
+        quarantine(partial,'partial cannot belong to the expected data object');
+        b=0;
+    end
+end
+
+fprintf('%s: downloading actual data (%0.1f MiB total, %0.1f MiB present).\n', ...
+    name,expected_bytes/2^20,b/2^20);
+curl_download(url,partial,expected_bytes);
+actual_bytes=file_size(partial);
+if actual_bytes~=expected_bytes
+    q=quarantine(partial,'completed transfer has incorrect size');
+    error('R4U:DownloadSizeMismatch', ...
+        ['Expected %g bytes from GitHub, received %g bytes. The original ' ...
+         'target was not changed. Unverified payload: %s. %s'], ...
+         expected_bytes,actual_bytes,q,lfs_instructions());
+end
+fprintf('%s: verifying SHA-256 before installing ...\n',name);
+actual_sha=file_sha256(partial);
+if ~strcmpi(actual_sha,expected_sha)
+    q=quarantine(partial,'completed transfer has incorrect SHA-256');
+    error('R4U:DownloadHashMismatch', ...
+        ['GitHub returned a file with the wrong SHA-256 (%s); expected %s. ' ...
+         'The original target was not changed. Unverified payload: %s. %s'], ...
+         actual_sha,expected_sha,q,lfs_instructions());
+end
+install_verified(partial,target,expected_bytes,expected_sha);
+report.status='downloaded_verified';
+fprintf('%s: verified and installed %s\n',name,target);
+end
+
+function state=target_state(target,expected_bytes,expected_sha)
+if isfolder(target), error('R4U:DownloadTargetPath','Target path is a folder: %s.',target); end
+if ~isfile(target), state='missing'; return; end
+if is_lfs_pointer(target)
+    head=read_head(target,1024);
+    oid=regexp(head,'(?m)^oid sha256:([0-9a-fA-F]{64})\r?$','tokens','once');
+    size_token=regexp(head,'(?m)^size (\d+)\r?$','tokens','once');
+    assert(~isempty(oid) && ~isempty(size_token) && ...
+        strcmpi(oid{1},expected_sha) && str2double(size_token{1})==expected_bytes, ...
+        ['Existing LFS pointer refers to a different or malformed object: %s. ' ...
+         'This function will not overwrite it.'],target);
+    state='pointer';
+else
+    b=file_size(target);
+    assert(b==expected_bytes, ...
+        ['Existing actual file at %s has %g bytes, not the expected %g. ' ...
+         'It has been preserved; use an alternate dataset directory if you ' ...
+         'want the exact archived version.'],target,b,expected_bytes);
+    actual_sha=file_sha256(target);
+    assert(strcmpi(actual_sha,expected_sha), ...
+        ['Existing actual file at %s does not match the archived SHA-256. ' ...
+         'It has been preserved; use an alternate dataset directory.'],target);
+    state='verified';
+end
+end
+
+function curl_download(url,partial,expected_bytes)
+% Invoke curl with a Java argument vector, not a shell command. Thus spaces,
+% quotes or command metacharacters in local folder paths are not executable.
+if ispc, executable='curl.exe'; else, executable='curl'; end
+args={executable,'--disable','--location','--fail','--retry','3','--retry-delay','2', ...
+    '--connect-timeout','30','--silent','--show-error', ...
+    '--proto','=https','--proto-redir','=https', ...
+    '--continue-at','-','--output',partial,'--',url};
+command=javaObject('java.util.ArrayList');
+for k=1:numel(args)
+    command.add(javaObject('java.lang.String',args{k}));
+end
+builder=javaObject('java.lang.ProcessBuilder',command);
+builder.redirectErrorStream(true);
+log_file=[tempname(fileparts(partial)),'.curl.log'];
+builder.redirectOutput(javaObject('java.io.File',log_file));
+try
+    process=builder.start();
+catch ex
+    if isfile(log_file), delete(log_file); end
+    error('R4U:CurlUnavailable', ...
+        ['Cannot start %s (%s). Install a system curl executable or use Git LFS. ' ...
+         'No target file was changed. %s'],executable,ex.message,lfs_instructions());
+end
+cleanup=onCleanup(@()stop_process(process)); %#ok<NASGU>
+tick=tic;
+while process.isAlive()
+    pause(1);
+    if toc(tick)>=5
+        n=file_size(partial);
+        fprintf('  Downloaded %.1f / %.1f MiB (%.1f%%)\n', ...
+            n/2^20,expected_bytes/2^20,100*n/expected_bytes);
+        tick=tic;
+    end
+end
+status=process.exitValue();
+if status~=0
+    diagnostic='';
+    if isfile(log_file), diagnostic=strtrim(read_head(log_file,4096)); end
+    error('R4U:DownloadFailed', ...
+        ['curl exited with code %d: %s\n' ...
+         'The original target was not changed. Partial file (if present): %s. ' ...
+         'Re-run to resume a genuine incomplete transfer. If the server does not ' ...
+         'support byte ranges, move the partial file aside before retrying. Log: %s.\n%s'], ...
+        status,diagnostic,partial,log_file,lfs_instructions());
+end
+if isfile(log_file), delete(log_file); end
+end
+
+function stop_process(process)
+try
+    if process.isAlive()
+        process.destroy();
+        pause(0.1);
+        if process.isAlive(), process.destroyForcibly(); end
+    end
+catch
+    % Cleanup must never destroy or replace dataset files.
+end
+end
+
+function install_verified(partial,target,expected_bytes,expected_sha)
+% Caller has already verified all bytes/SHA-256. Recheck the destination
+% immediately before committing the replacement: only missing files or
+% exact matching pointer text can be replaced.
+state=target_state(target,expected_bytes,expected_sha);
+if strcmp(state,'verified')
+    fprintf('A matching actual data file already exists; leaving it untouched.\n');
+    return
+end
+backup='';
+if strcmp(state,'pointer')
+    backup=[tempname(fileparts(target)),'.lfs-pointer-backup'];
+    [ok,msg]=movefile(target,backup);
+    assert(ok,'Cannot preserve original pointer before installation: %s.',msg);
+end
+cleanup=onCleanup(@()restore_pointer_if_missing(target,backup)); %#ok<NASGU>
+assert(~isfile(target) && ~isfolder(target), ...
+    'Dataset destination changed during download; refusing to overwrite.');
+[ok,msg]=movefile(partial,target);
+assert(ok,'Could not finalize verified data: %s.',msg);
+% The exact expected pointer is no longer needed after successful install.
+if ~isempty(backup) && isfile(backup), delete(backup); end
+end
+
+function restore_pointer_if_missing(target,backup)
+if isempty(backup) || ~isfile(backup), return; end
+if ~isfile(target) && ~isfolder(target)
+    [ok,msg]=movefile(backup,target);
+    if ~ok
+        warning('R4U:PointerRestore','Pointer backup was preserved at %s: %s',backup,msg);
+    end
+else
+    warning('R4U:PointerBackup','Original pointer backup preserved at %s.',backup);
+end
+end
+
+function filename=quarantine(partial,reason)
+filename='(no payload file)';
+if ~isfile(partial), return; end
+stamp=datestr(now,'yyyymmddTHHMMSS');
+filename=[partial '.invalid_' stamp];
+i=1;
+while isfile(filename) || isfolder(filename)
+    filename=sprintf('%s.invalid_%s_%d',partial,stamp,i);
+    i=i+1;
+end
+[ok,msg]=movefile(partial,filename);
+assert(ok,'Cannot isolate invalid partial payload: %s.',msg);
+fprintf('Unverified partial preserved separately (%s): %s\n',reason,filename);
+end
+
+function n=file_size(filename)
+n=0;
+if isfile(filename)
+    info=dir(filename);
+    n=info(1).bytes;
+end
+end
+
+function yes=is_lfs_pointer(filename)
+head=read_head(filename,128);
+prefix='version https://git-lfs.github.com/spec/v1';
+yes=strncmp(head,prefix,length(prefix));
+end
+
+function value=read_head(filename,count)
+fid=fopen(filename,'rb'); assert(fid>=0,'Cannot read %s.',filename);
+cleanup=onCleanup(@()fclose(fid)); %#ok<NASGU>
+value=char(fread(fid,count,'*uint8').');
+end
+
+function sha=file_sha256(filename)
+fid=fopen(filename,'rb'); assert(fid>=0,'Cannot hash %s.',filename);
+cleanup=onCleanup(@()fclose(fid)); %#ok<NASGU>
+digest=java.security.MessageDigest.getInstance('SHA-256');
+while true
+    bytes=fread(fid,1024*1024,'*uint8');
+    if isempty(bytes), break; end
+    digest.update(typecast(bytes(:),'int8'));
+end
+raw=typecast(digest.digest(),'uint8');
+sha=lower(reshape(dec2hex(raw,2).',1,[]));
+end
+
+function message=lfs_instructions()
+message=['The media URL may be unavailable for a private repository, missing LFS ' ...
+    'objects, or GitHub LFS quotas. No authentication is attempted. You may use ' ...
+    'git lfs pull --include="emails.csv" on the archived ref, then copy the ' ...
+    'complete CSV to the dataset directory. You can also set csv_file to the ' ...
+    'local original file,message CSV. Do not use LFS pointers as datasets.'];
+end

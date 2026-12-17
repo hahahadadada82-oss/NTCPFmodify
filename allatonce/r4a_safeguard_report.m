@@ -75,7 +75,6 @@ policy=struct( ...
     'interpretation','This report does not assert that rejection is rare or that every accelerated step improves over AHALS.');
 report=struct('runs',runs,'summary',summary,'policy',policy);
 save(fullfile(outdir,'safeguard_report.mat'),'report','-v7');
-if ~isempty(methods), draw_fractions(runs,methods,outdir); end
 fprintf('[safeguard] %d actual guarded runs; wrote completed-check and timing summaries.\n',height(runs));
 end
 
@@ -93,34 +92,6 @@ row=struct('method','','check_interval',NaN,'runs',0, ...
     'pooled_safeguard_time_fraction',NaN,'known_reference_failures',0, ...
     'reference_failure_unknown_runs',0,'known_coefficient_fallbacks',0, ...
     'coefficient_fallback_unknown_runs',0,'kkt_success_count',0,'kkt_success_fraction',NaN);
-end
-
-function draw_fractions(runs,methods,outdir)
-fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,25,18]);
-cleanup=onCleanup(@()close(fig)); %#ok<NASGU>
-ax=axes(fig); hold(ax,'on'); palette=lines(numel(methods));
-for k=1:numel(methods)
-    selected=runs(strcmp(runs.method,methods{k}),:);
-    x=sort(selected.rejection_fraction(selected.has_completed_check));
-    x=x(isfinite(x));
-    if isempty(x), continue; end
-    [locations,~,groups]=unique(x);
-    count=accumarray(groups,1); cumulative=cumsum(count)/numel(x);
-    % Include the left value at zero when there is no zero-rejection run.
-    if locations(1)>0, locations=[0;locations]; cumulative=[0;cumulative]; end
-    stairs(ax,[locations;1],[cumulative;1],'Color',palette(k,:), ...
-        'LineWidth',1.4,'DisplayName',sprintf('%s (%d checked runs)',methods{k},numel(x)));
-end
-xlim(ax,[0,1]); ylim(ax,[0,1.02]); grid(ax,'on');
-xlabel(ax,'Rejected / completed checks within a run');
-ylabel(ax,'Fraction of runs that completed at least one check');
-title(ax,{'Safeguard rejection-frequency distribution', ...
-    'Runs without a completed check are counted separately in safeguard_summary.csv'}, ...
-    'Interpreter','none','FontSize',9);
-if any(runs.has_completed_check)
-    legend(ax,'show','Location','southoutside','Interpreter','none','NumColumns',2);
-end
-exportgraphics(fig,fullfile(outdir,'safeguard_rejection_distribution.pdf'),'ContentType','vector');
 end
 
 function values=percentiles(x,probabilities)

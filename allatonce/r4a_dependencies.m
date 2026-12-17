@@ -2,7 +2,7 @@ function report = r4a_dependencies(methods,strict)
 %R4A_DEPENDENCIES Check the isolated native hooks and record their identities.
 % Preparing GN creates a separate source copy from installed Tensorlab; no
 % Tensorlab source is redistributed. L-BFGS-B needs its separate MEX build.
-if nargin<1 || isempty(methods), methods=r4a_method_ids(); end
+if nargin<1 || isempty(methods), methods={'AHALS','HER','GN','L-BFGS-B'}; end
 if nargin<2, strict=true; end
 if ischar(methods) || isstring(methods), methods=cellstr(methods); end
 bases=cell(size(methods));

@@ -1,7 +1,6 @@
 function signature = r4a_source_signature(root)
-%R4A_SOURCE_SIGNATURE Hash shared code plus this isolated extension.
-% The editable demo and result directories are excluded. Adding this folder
-% does not change the original r4_source_signature used by the 23-method run.
+%R4A_SOURCE_SIGNATURE Hash the shared MATLAB code and all-at-once kernels.
+% Root entry points and numerical result directories are not included.
 if nargin<1, root=r4a_setup(); end
 assert(usejava('jvm'),'R4A:JVM','Run MATLAB with its JVM enabled.');
 digest=java.security.MessageDigest.getInstance('SHA-256');
@@ -15,7 +14,7 @@ for k=1:numel(entries)
     absolute=fullfile(entries(k).folder,entries(k).name);
     relative=strrep(absolute(numel(folder)+2:end),'\','/');
     [~,~,extension]=fileparts(relative);
-    if startsWith(relative,'results/') || strcmp(relative,'r4a_class1_demo.m'), continue; end
+    if startsWith(relative,'results/'), continue; end
     if any(strcmp(extension,{'.m','.c','.h'})) || startsWith(extension,'.mex')
         names{end+1}=relative; %#ok<AGROW>
     end
