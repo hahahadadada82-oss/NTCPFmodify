@@ -7,10 +7,11 @@ The [paper directory](paper/) contains the current MATLAB solvers and experiment
 cd paper
 RunMeFirst
 out = demo_ntcpf(false);
-run_experiments   % Preview only
+run_experiments   % Preview the synthetic study
+run_mnist_paper10 % Preview the MNIST study
 ~~~
 
-The paper experiments use a per-iterate KKT test. The main comparisons disable the safeguard. When enabled, the periodic safeguard uses `q = 5` and `theta = 0.1`.
+The [MNIST workflow for Figure 8](paper/README.md#mnist-classification-and-figure-8) includes training, held-out classification and plotting. The paper experiments use a per-iterate KKT test. The main comparisons disable the safeguard. When enabled, the periodic safeguard uses `q = 5` and `theta = 0.1`.
 
 ---
 

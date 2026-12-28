@@ -1,6 +1,6 @@
 # Halpern acceleration for nonnegative CP factorization
 
-This directory contains the MATLAB implementation for third-order nonnegative CP factorization. The comparison includes AHALS, HER, inexact Gauss–Newton (GN), L-BFGS-B and the Halpern variants. The two main entry points start in **plan mode**. Planning displays the workload without running solvers.
+This directory contains the MATLAB implementation for third-order nonnegative CP factorization. The comparison includes AHALS, HER, inexact Gauss–Newton (GN), L-BFGS-B and the Halpern variants. All three experiment launchers start in **plan mode**. Planning displays the workload without running solvers.
 
 ## First run
 
@@ -12,6 +12,7 @@ a = demo_ntcpf(false);   % HFB-E-BF, no safeguard
 b = demo_ntcpf(true);    % Same small problem and start, with safeguard
 run_experiments          % Preview the synthetic study
 run_real_paper10         % Preview the Enron study
+run_mnist_paper10        % Preview the MNIST study
 ~~~
 
 The demo creates a small rank-three example in memory and restores the random number generator. It needs neither external solvers nor datasets. To check the safeguard rule separately, run `r4a_check_window(false)`. The full experiments use larger problems and longer budgets.
@@ -83,7 +84,29 @@ After the corresponding studies finish, `plot_main_kkt_profiles` reads saved pro
 
 [run_real_paper10.m](run_real_paper10.m) defaults to Enron at rank five with ten shared starts. Change `settings.action` to `'prepare'` to build or validate the input, then use `'plan'` and `'new'`. Automatic downloads are disabled. When reconstructing from CSV, use a full `emails.csv` file in `paper/dataset/` or the repository root. A Git LFS pointer is insufficient. The reconstruction uses Python 3 and its standard library. Set `settings.python_executable` if needed.
 
-The CSV workflow defines a documented 200 × 200 × 196 reconstruction. For exact comparisons with an existing tensor, set `settings.enron_rebuild_from_csv=false` and specify `settings.enron_prepared_file` and `settings.enron_variable`. Additional helpers support COIL-20 and neuronal images. This distribution does not include the MNIST classification pipeline or precomputed paper results.
+The CSV workflow defines a documented 200 × 200 × 196 reconstruction. For exact comparisons with an existing tensor, set `settings.enron_rebuild_from_csv=false` and specify `settings.enron_prepared_file` and `settings.enron_variable`. Additional helpers support COIL-20 and neuronal images.
+
+## MNIST classification and Figure 8
+
+[run_mnist_paper10.m](run_mnist_paper10.m) uses the four baselines and seven Halpern variants shown in Fig. 8. Ten shared initializations give 110 factorization runs. The rank is 20, the KKT tolerance is `1e-4` and the HALS inner tolerance is `0.3`. The periodic safeguard is off, so `q = 5` and `theta = 0.1` have no effect on this study.
+
+Start in `paper/` and run `RunMeFirst`. The full comparison needs the solver dependencies above. Classification and box plots require MATLAB's Statistics and Machine Learning Toolbox. To check dictionary construction and NNLS on small synthetic inputs without downloading MNIST or fitting a CP model, run `test_mnist_inductive_helpers`.
+
+Set `settings.action` in [run_mnist_paper10.m](run_mnist_paper10.m), save and run the script for each stage.
+
+| Action | What it does |
+| --- | --- |
+| `'plan'` | Preview the workload. With a prepared split, also check the saved inputs. This is the default and starts no downloads or solves. |
+| `'prepare'` | [Read the official training and test splits](r4u_prepare_mnist.m) and write separate MAT files. Missing IDX archives are fetched only in this stage when `settings.auto_download=true`. |
+| `'new'` | Factor the training tensor from the shared starts. Use `'resume'` for an interrupted study with matching settings and source files. |
+| `'classify'` | [Train and evaluate the classifiers](r4u_classify_mnist.m) using the saved training factors. This stage does not refit the tensor. |
+| `'paper'` | [Redraw both panels](plot_mnist_paper.m) from the saved histories and classification results. No factorization or SVM training is repeated. |
+
+For offline preparation, set `settings.auto_download=false` and place `train-images-idx3-ubyte`, `train-labels-idx1-ubyte`, `t10k-images-idx3-ubyte` and `t10k-labels-idx1-ubyte` in `paper/dataset/mnist/`. The reader accepts raw IDX files and the standard gzip archives. The repository contains the workflow, without raw MNIST images or precomputed results.
+
+With seed 1, the preparation script samples 1,000 training images per digit without replacement and divides pixel values by 255. Only the 28 × 28 × 10,000 training tensor is factorized. For each valid last accepted iterate within the time budget, the [dictionary helper](r4u_mnist_frozen_dictionary.m) normalizes the spatial columns and absorbs their norms into the training codes. The standardized one-versus-one linear SVM uses a box constraint of 1. All 10,000 official test images are [encoded by nonnegative least squares](r4u_mnist_encode_nnls.m) with this dictionary fixed. Test labels are used for scoring and split validation.
+
+Results are written under `allatonce/results/real_data/<study_name>/mnist/rank_20/`. Classification writes `mnist_classification_by_trial.csv`, `mnist_classification_summary.csv` and `mnist_classification.mat`. The trial CSV stores fractions, while the summary's accuracy columns and the plotted data use percentages. The `'paper'` action writes `paper_figures/mnist_median_fit_inset_100s_5s_wide.pdf` and `paper_figures/mnist_classification_wide.pdf`. The upper panel uses the pointwise median of accepted fits across starts, including runs that miss the KKT target. To replot an existing study, call `plot_mnist_paper(result_dir)` with the directory containing `manifest.mat`, `runs/` and the classification results.
 
 ## Source map and attribution
 
