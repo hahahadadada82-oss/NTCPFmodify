@@ -1,3 +1,23 @@
+<!-- NTCPF-paper-entry -->
+# NTCPF · Paper implementation
+
+The [paper directory](paper/) contains the current MATLAB solvers and experiment launchers for Halpern-accelerated nonnegative CP factorization. See the [setup and experiment guide](paper/README.md) for the paired comparisons with AHALS, HER, inexact GN and L-BFGS-B.
+
+~~~matlab
+cd paper
+RunMeFirst
+out = demo_ntcpf(false);
+run_experiments   % Preview only
+~~~
+
+The paper experiments use a per-iterate KKT test. The main comparisons disable the safeguard. When enabled, the periodic safeguard uses `q = 5` and `theta = 0.1`.
+
+---
+
+## Earlier implementation
+
+The remaining instructions describe the original root-level code. Use a fresh MATLAB session when switching versions.
+
 # NTCPF
 
 MATLAB code for nonnegative CP tensor factorization using Halpern acceleration, with HER as a comparison method.
