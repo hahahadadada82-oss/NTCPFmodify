@@ -1,4 +1,4 @@
-function output_dir=plot_mnist_paper(result_dir)
+function output_dir=plot_mnist_paper(result_dir,output_dir)
 %PLOT_MNIST_PAPER Redraw both wide panels of Fig. 8 from saved MNIST runs.
 % No raw images, factorization, or classifier training are needed.
 if nargin<1 || isempty(result_dir)
@@ -25,7 +25,7 @@ if isfile(class_file)
         strcmp(C.cfg.input_sha256,M.cfg.input_sha256) && C.cfg.seed==M.cfg.seed, ...
         'The classification records do not match the fitted training input or seed.');
 end
-output_dir=fullfile(result_dir,'paper_figures');
+if nargin<2 || isempty(output_dir), output_dir=fullfile(result_dir,'paper_figures'); end
 cfg=struct('output_dir',output_dir,'mnist_class_figsize',[7.00 1.57], ...
     'show_figures',true,'save_fig',true,'save_png',false);
 plot_mnist_median_inset(result_dir,output_dir);

@@ -3,9 +3,6 @@ function opts = r4a_options(opts)
 % halpern_safeguard enables periodic checkpoint acceptance. The common
 % regularized KKT test is made at EVERY actual iterate in either mode.
 % Native globalization constructs T before this outer transform.
-% halpern_local_linesearch is the separate AHALS-only per-block option.
-% Keep acceptance='always' as the inactive-window setting in this mode;
-% the explicit flag defines the local policy, not the window machinery.
 % r4_options validates safeguard_decrease_fraction in (0,1], default 0.1.
 if nargin==0, opts=struct; end
 opts=r4_options(opts);
@@ -31,23 +28,6 @@ if isfield(opts,'halpern_safeguard')
     enabled=logical(value);
 else
     enabled=strcmp(mode,'periodic_window');
-end
-if opts.halpern_local_linesearch
-    assert(~enabled,'R4A:LocalLinesearchConflict', ...
-        'Choose local line search OR periodic safeguard, not both.');
-    if isfield(opts,'xi')
-        validateattributes(opts.xi,{'numeric'},{'real','finite','scalar','positive'}, ...
-            mfilename,'xi (local line-search ridge)');
-    end
-    if isfield(opts,'methods') && ~isempty(opts.methods)
-        selected=opts.methods;
-        if ischar(selected) || isstring(selected), selected=cellstr(selected); end
-        for k=1:numel(selected)
-            spec=r4a_method_spec(selected{k});
-            assert(~spec.is_halpern || strcmp(spec.base_method,'AHALS'), ...
-                'R4A:LocalLinesearchScope','Local quadratic line search supports AHALS-H only; GN/L-BFGS-B are standalone controls.');
-        end
-    end
 end
 if ~isfield(opts,'check_interval'), opts.check_interval=5; end
 q=opts.check_interval;

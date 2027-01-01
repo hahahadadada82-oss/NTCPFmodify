@@ -1,8 +1,5 @@
-%% REQUIREMENTS: 重启 MATLAB 后恢复环境；run_experiments 也会自动调用。
-% 所有实验参数与依赖路径均可在 run_experiments.m 中填写。
-% 独立调用 requirements 默认准备 AHALS/HER/GN/L-BFGS-B 全部依赖。
-% 统一入口通过 requirements_selected_bases 只准备实际选用的引擎。
-% 不下载工具包、不启动正式实验；有效 MEX 复用，缺失/过期才编译。
+% Prepare the requested solver dependencies without starting an experiment.
+% Supply paths via run_experiments options or the real-data launcher settings.
 if ~exist('mingw_root','var') || isempty(mingw_root), mingw_root=getenv('MW_MINGW64_LOC'); end
 if ~exist('lbfgsb_root','var') || isempty(lbfgsb_root), lbfgsb_root=''; end
 if ~exist('tensorlab_root','var') || isempty(tensorlab_root), tensorlab_root=''; end
@@ -31,15 +28,6 @@ addpath(fullfile(requirements_root,'revision'),'-begin');
 r4_setup();
 addpath(fullfile(requirements_root,'allatonce'),'-begin');
 r4a_setup();
-% The unified dense-array kernels do not require Tensor Toolbox. Restore a
-% local installation at low priority for older auxiliary scripts if present.
-requirements_toolboxes=dir(fullfile(requirements_root,'tensor_toolbox*'));
-for requirements_i=1:numel(requirements_toolboxes)
-    if requirements_toolboxes(requirements_i).isdir
-        addpath(genpath(fullfile(requirements_toolboxes(requirements_i).folder, ...
-            requirements_toolboxes(requirements_i).name)),'-end');
-    end
-end
 requirements_mingw_root=''; requirements_compiler_ready=false;
 if requirements_need_lbfgsb
     if ispc

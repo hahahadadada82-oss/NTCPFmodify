@@ -4,23 +4,7 @@ function report = r4a_analyze(outdir)
 % Raw data fit is unregularized; KKT and solver acceptance use F_xi.
 r4a_setup();
 M=load(fullfile(outdir,'manifest.mat'),'cfg'); cfg=M.cfg;
-primary_only=isfield(cfg,'primary_outputs_only') && logical(cfg.primary_outputs_only);
 window_enabled=isfield(cfg,'halpern_safeguard') && cfg.halpern_safeguard;
-local_enabled=isfield(cfg,'halpern_local_linesearch') && cfg.halpern_local_linesearch;
-local_mode='minimum'; local_theta=NaN;
-has_local_mode=isfield(cfg,'local_linesearch_mode');
-if has_local_mode, local_mode=char(cfg.local_linesearch_mode); end
-if local_enabled
-    assert(any(strcmp(local_mode,{'minimum','descent_budget'})), ...
-        'R4A:AnalysisLocal','Unknown saved local line-search submode.');
-    if strcmp(local_mode,'descent_budget')
-        assert(isfield(cfg,'local_linesearch_decrease_fraction'), ...
-            'R4A:AnalysisLocal','Descent-budget manifest lacks theta.');
-        local_theta=cfg.local_linesearch_decrease_fraction;
-        validateattributes(local_theta,{'numeric'},{'real','finite','scalar','>',0,'<=',1});
-    end
-end
-assert(~(window_enabled && local_enabled),'R4A:AnalysisWindow','Manifest contains conflicting acceptance policies.');
 configured_reference='native'; % Historical manifests had only native references.
 if isfield(cfg,'window_reference'), configured_reference=cfg.window_reference; end
 methods=cfg.methods;
@@ -38,24 +22,7 @@ for k=1:numel(files)
     assert(any(strcmp(methods,spec.id)) && strcmp(spec.base_method,r.base_method), ...
         'Saved method is inconsistent with the manifest.');
     guarded=window_enabled && spec.is_halpern;
-    local=local_enabled && spec.is_halpern && strcmp(spec.base_method,'AHALS');
     mode='always'; if guarded, mode='periodic_window'; end
-    if local, mode='local_linesearch'; end
-    actual_local=isfield(r,'halpern_local_linesearch') && logical(r.halpern_local_linesearch);
-    assert(actual_local==local,'R4A:AnalysisLocal','Saved local line-search policy differs from the manifest.');
-    if local && has_local_mode
-        assert(isfield(r,'local_linesearch_mode') && strcmp(r.local_linesearch_mode,local_mode) && ...
-            isfield(r,'details') && isfield(r.details,'local_linesearch_mode') && ...
-            strcmp(r.details.local_linesearch_mode,local_mode), ...
-            'R4A:AnalysisLocal','Saved local line-search submode differs from the manifest.');
-        if strcmp(local_mode,'descent_budget')
-            assert(isfield(r,'local_linesearch_decrease_fraction') && ...
-                r.local_linesearch_decrease_fraction==local_theta && ...
-                isfield(r.details,'local_linesearch_decrease_fraction') && ...
-                r.details.local_linesearch_decrease_fraction==local_theta, ...
-                'R4A:AnalysisLocal','Saved local descent-budget theta differs from the manifest.');
-        end
-    end
     reference_mode='none';
     if guarded
         reference_mode=configured_reference;
@@ -96,11 +63,6 @@ for k=1:numel(files)
     row.method=spec.id; row.base_method=spec.base_method;
     row.halpern_method=spec.halpern_method; row.status=r.status;
     row.halpern_safeguard=guarded; row.acceptance_mode=mode;
-    row.halpern_local_linesearch=local;
-    if local
-        row.local_linesearch_mode=local_mode;
-        row.local_linesearch_decrease_fraction=local_theta;
-    end
     row.window_reference=reference_mode;
     if guarded, row.check_interval=cfg.check_interval; end
     row.runtime=r.runtime; row.budget_overrun=max(0,r.runtime-cfg.max_time);
@@ -156,13 +118,6 @@ for k=1:numel(files)
     row.mttkrp=number(r,'work','mttkrp');
     row.halpern_calls=number(r,'work','halpern_calls');
     row.coefficient_fallbacks=number(r,'work','coefficient_fallbacks');
-    if local
-        for field={'local_linesearch_calls','local_linesearch_alpha0','local_linesearch_partial', ...
-                'local_linesearch_full','local_linesearch_no_direction', ...
-                'local_linesearch_numerical_fallbacks','local_linesearch_time'}
-            row.(field{1})=number(r,'work',field{1});
-        end
-    end
     row.window_checks=number(r,'work','window_checks');
     row.window_rejections=number(r,'work','window_rejections');
     row.window_reference_reuses=number(r,'work','window_reference_reuses');
@@ -251,115 +206,27 @@ paired=paired_table(quality,methods);
 writetable(paired,fullfile(outdir,'paired_acceleration_summary.csv'));
 aggregate=aggregate_table(quality,methods);
 writetable(aggregate,fullfile(outdir,'quality_summary.csv'));
-case_label=sprintf('%dx%dx%d, rank %d',cfg.cases.dims,cfg.cases.rank);
-collinearity_mode=r4_collinearity_mode(cfg.cases);
-if ~strcmp(collinearity_mode,'not_applicable')
-    case_label=sprintf('%s, %s cosine=%.6g',case_label, ...
-        collinearity_mode,cfg.cases.collinearity);
-end
-tensor_label=case_label;
-case_label=acceptance_label(tensor_label,methods,window_enabled,cfg.check_interval,configured_reference,local_enabled,local_mode,local_theta);
-% Requested primary quality figures: raw unregularized objective for every
-% case; aligned factor-recovery distributions only when noise is present.
-endpoint_report=r4a_endpoint_distributions(quality,methods,outdir,case_label, ...
-    any(cfg.cases.noise_levels>0));
-% The screening profiles use the fastest of ALL selected methods as the
-% denominator. Family profiles below answer a different, within-family question.
-export_profile(outdir,'all_methods_kkt_profile',ids,methods,kkt_times, ...
-    sprintf('All methods: %s; KKT <= %.0e; %d pairs',case_label,cfg.kkt_target,n), ...
-    'Fraction reaching the common regularized KKT tolerance');
-if ~primary_only
-% Legacy manual analysis keeps its auxiliary figures. The ordered study
-% produces only the requested KKT time profile and raw/noisy-factor quality
-% figures, without adding further mandatory evaluation metrics.
-export_profile(outdir,'all_methods_objective_gap_profile',ids,methods,gap_times, ...
-    sprintf('All methods: %s; gap fraction %.0e; %d pairs',case_label,cfg.gap_fraction,n), ...
-    'Fraction reaching the best-observed data-fit gap target');
-for base={'AHALS','GN','L-BFGS-B'}
-    isbase=false(1,m);
-    for k=1:m
-        spec=r4a_method_spec(methods{k}); isbase(k)=strcmp(spec.base_method,base{1});
-        if strcmp(base{1},'AHALS') && strcmp(spec.id,'HER'), isbase(k)=true; end
-    end
-    if ~any(isbase), continue; end
-    key=regexprep(base{1},'[^a-zA-Z0-9]','_');
-    family_label=acceptance_label(tensor_label,methods(isbase),window_enabled,cfg.check_interval,configured_reference,local_enabled,local_mode,local_theta);
-    export_profile(outdir,[key,'_kkt_profile'],ids,methods(isbase),kkt_times(:,isbase), ...
-        sprintf('%s: %s; KKT <= %.0e; %d pairs',base{1},family_label,cfg.kkt_target,n), ...
-        'Fraction reaching the common regularized KKT tolerance');
-    export_profile(outdir,[key,'_objective_gap_profile'],ids,methods(isbase),gap_times(:,isbase), ...
-        sprintf('%s: %s; gap fraction %.0e; %d pairs',base{1},family_label,cfg.gap_fraction,n), ...
-        'Fraction reaching the best-observed data-fit gap target');
-    plot_quality(quality,methods(isbase),base{1},outdir,key,family_label);
-end
-% Compare all selected baseline methods on one shared time scale.
-controls=ismember(methods,{'AHALS','HER','GN','L-BFGS-B'});
-if sum(controls)>1
-    export_profile(outdir,'baseline_kkt_profile',ids,methods(controls),kkt_times(:,controls), ...
-        sprintf('Baseline methods: %s; KKT <= %.0e; %d pairs',tensor_label,cfg.kkt_target,n), ...
-        'Fraction reaching the common regularized KKT tolerance');
-    export_profile(outdir,'baseline_objective_gap_profile',ids,methods(controls),gap_times(:,controls), ...
-        sprintf('Baseline methods: %s; gap fraction %.0e; %d pairs',tensor_label,cfg.gap_fraction,n), ...
-        'Fraction reaching the best-observed data-fit gap target');
-    plot_quality(quality,methods(controls),'Baseline',outdir,'baseline',tensor_label);
-end
-end
+endpoint_report=r4a_endpoint_distributions(quality,methods,outdir,any(cfg.cases.noise_levels>0));
+export_profile(outdir,'all_methods_kkt_profile',ids,methods,kkt_times);
 policy=struct('target','First online actual accepted-point hit within the shared time budget.', ...
-    'acceptance','Optional periodic acceptance compares the configured fraction of reference descent in F_xi; the alternative local_linesearch policies are AHALS-H-only: minimum mode minimizes the feasible within-block quadratic segment, descent_budget mode preserves the configured fraction of the unaccelerated descent. Older runs retain their historical rule. KKT is checked at every actual outer point in all modes.', ...
+    'acceptance','Optional periodic acceptance compares the configured fraction of reference descent in F_xi; new runs record safeguard_decrease_fraction (default 0.1), while older runs retain their historical rule. KKT is checked at every actual point in both modes.', ...
     'reference','Guarded AHALS uses its original exact-column scan. Guarded GN/L-BFGS-B uses certified_pg; old native-only manifests retain historical semantics.', ...
     'recovery','For certified guarded GN/L-BFGS-B only, native failure can complete a window early and switch permanently to PG checkpoints; recovery time/work is included and reported separately.', ...
-    'profile_denominator','all_methods profiles compare against the fastest selected method in each paired start; family and baseline profiles use only their displayed methods.', ...
+    'profile_denominator','all_methods profiles compare against the fastest selected method in each paired start.', ...
     'gap_reference','Best unregularized fit observed across all configured methods in this paired start; not a certified optimum.', ...
     'final_quality','Raw unregularized objective at the last accepted point within budget; noisy-case factor recovery uses the same saved point. Legacy terminal factor errors without endpoint provenance are unavailable.', ...
     'speedup','Base time / accelerated time, summarized only when both hit KKT; separate success/failure counts use all paired starts.', ...
     'selection','No variant is selected automatically; no new median experiment is run.');
-policy.primary_outputs_only=primary_only;
-policy.halpern_local_linesearch=local_enabled;
-if local_enabled
-    policy.local_linesearch_mode=local_mode;
-    policy.local_linesearch_decrease_fraction=local_theta;
-end
 report=struct('quality',quality,'paired',paired,'summary',aggregate, ...
     'coverage',coverage,'policy',policy,'endpoints',endpoint_report,'safeguard',guard_report);
 save(fullfile(outdir,'allatonce_analysis.mat'),'report','gap_reference','-v7');
-fprintf('Saved all-method/family profiles, endpoint distributions, and paired_acceleration_summary.csv.\n');
-end
-
-function label=acceptance_label(tensor_label,methods,enabled,q,reference,local_enabled,local_mode,local_theta)
-has_block=false; has_whole=false;
-for k=1:numel(methods)
-    spec=r4a_method_spec(methods{k});
-    if ~spec.is_halpern, continue; end
-    has_block=has_block || strcmp(spec.base_method,'AHALS');
-    has_whole=has_whole || any(strcmp(spec.base_method,{'GN','L-BFGS-B'}));
-end
-label=tensor_label;
-if ~(has_block || has_whole), return; end
-if local_enabled && has_block
-    assert(~has_whole,'R4A:AnalysisLocal','Unexpected whole-variable H in local line-search mode.');
-    if strcmp(local_mode,'descent_budget')
-        label=sprintf('%s, H local descent budget (theta=%g)',label,local_theta);
-    else
-        label=[label,', H local quadratic line search'];
-    end
-    return;
-end
-if ~enabled
-    label=[label,', H unchecked']; return;
-end
-if has_block && has_whole
-    reference=sprintf('block: exact columns; whole: %s',reference);
-elseif has_block
-    reference='exact columns';
-end
-label=sprintf('%s, H window q=%d (%s)',label,q,reference);
+fprintf('Saved KKT profile data, endpoint statistics and paired acceleration summaries.\n');
 end
 
 function row=row_template()
 row=struct('problem','','dataset',NaN,'start',NaN,'method','','base_method','', ...
     'halpern_method','','status','','runtime',NaN,'budget_overrun',NaN, ...
-    'halpern_safeguard',false,'halpern_local_linesearch',false,'acceptance_mode','','check_interval',0, ...
-    'local_linesearch_mode','none','local_linesearch_decrease_fraction',NaN, ...
+    'halpern_safeguard',false,'acceptance_mode','','check_interval',0, ...
     'window_reference','none', ...
     'time_to_kkt',Inf,'kkt_success',false,'iterations_to_kkt',NaN, ...
     'last_record_time',NaN,'iterations_within_budget',NaN, ...
@@ -374,10 +241,6 @@ row=struct('problem','','dataset',NaN,'start',NaN,'method','','base_method','', 
     'factor_recovery_endpoint','', ...
     'objective_evaluations',NaN,'gradient_evaluations',NaN,'mttkrp',NaN, ...
     'halpern_calls',NaN,'coefficient_fallbacks',NaN, ...
-    'local_linesearch_calls',NaN,'local_linesearch_alpha0',NaN, ...
-    'local_linesearch_partial',NaN,'local_linesearch_full',NaN, ...
-    'local_linesearch_no_direction',NaN,'local_linesearch_numerical_fallbacks',NaN, ...
-    'local_linesearch_time',NaN, ...
     'window_checks',NaN,'window_rejections',NaN,'window_reference_reuses',NaN, ...
     'reference_certifications',NaN,'reference_pg_evaluations',NaN, ...
     'reference_backtracks',NaN,'reference_pg_fallbacks',NaN,'reference_native_certified',NaN, ...
@@ -482,96 +345,11 @@ tab=addvars(tab,ids,'Before',1,'NewVariableNames','problem');
 writetable(tab,filename);
 end
 
-function export_profile(outdir,name,ids,methods,costs,heading,ylabel_text)
+function export_profile(outdir,name,ids,methods,costs)
 [tau,rho,ratios]=r4_performance_profile(costs);
 success_fraction=mean(isfinite(costs),1);
-policy=['All-failed problems remain in the denominator. Display ends at tau=100; ', ...
+policy=['All-failed problems remain in the denominator. The stored grid ends at tau=100; ', ...
     'success_fraction counts all finite hits, including ratios beyond the plotted range.'];
 save(fullfile(outdir,[name,'.mat']),'tau','rho','ratios','ids','methods', ...
     'costs','success_fraction','policy','-v7');
-large=numel(methods)>24;
-width=26; height=20;
-if large, width=36; height=25+0.42*ceil(numel(methods)/3); end
-fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,width,height]);
-guard=onCleanup(@()close(fig)); %#ok<NASGU>
-ax=axes(fig); hold(ax,'on');
-engines=cell(size(methods));
-for k=1:numel(methods)
-    spec=r4a_method_spec(methods{k}); engines{k}=spec.base_method;
-end
-mixed=numel(unique(engines))>1;
-for k=1:numel(methods)
-    style=method_style(methods{k});
-    if mixed, style=mixed_method_style(methods{k},style); end
-    mark=unique(round(linspace(1,numel(tau),min(8,numel(tau)))));
-    stairs(ax,tau,rho(:,k),'Color',style.color,'LineStyle',style.line_style, ...
-        'LineWidth',1.5,'DisplayName',methods{k});
-    plot(ax,tau(mark),rho(mark,k),'Color',style.color,'LineStyle','none', ...
-        'Marker',style.marker,'MarkerSize',4,'HandleVisibility','off');
-end
-set(ax,'XScale','log','FontSize',10); xlim(ax,[1,100]); ylim(ax,[0,1.02]);
-grid(ax,'on'); xlabel(ax,'Time ratio \tau'); ylabel(ax,ylabel_text);
-% Split the long tensor/policy subtitle so it stays inside printed figures.
-separator=strfind(heading,': ');
-if ~isempty(separator)
-    heading={heading(1:separator(1)-1),heading(separator(1)+2:end)};
-end
-title(ax,heading,'Interpreter','none','FontSize',9);
-legend(ax,'show','Location','southoutside','NumColumns',3,'FontSize',9,'Interpreter','none');
-exportgraphics(fig,fullfile(outdir,[name,'.pdf']),'ContentType','vector');
-end
-
-function plot_quality(quality,methods,base,outdir,key,case_label)
-fig=figure('Visible','off','Color','w','Units','centimeters','Position',[2,2,30,21]);
-guard=onCleanup(@()close(fig)); %#ok<NASGU>
-layout=tiledlayout(fig,1,2,'TileSpacing','compact','Padding','compact');
-fields={'f_data_last_within_budget','kkt_last_within_budget'};
-labels={'Unregularized data fit at last in-budget point','Regularized KKT at last in-budget point'};
-for panel=1:2
-    ax=nexttile(layout); hold(ax,'on');
-    pool=quality.(fields{panel}); positive=pool(isfinite(pool) & pool>0);
-    floorvalue=realmin;
-    if ~isempty(positive), floorvalue=max(realmin,min(positive)/10); end
-    for k=1:numel(methods)
-        values=quality.(fields{panel})(strcmp(quality.method,methods{k}));
-        values=values(isfinite(values) & values>=0); q=quantiles(values);
-        style=method_style(methods{k});
-        if ~isempty(values)
-            jitter=linspace(-0.15,0.15,numel(values));
-            scatter(ax,max(values,floorvalue),k+jitter(:),9,style.color,'filled', ...
-                'MarkerFaceAlpha',0.25,'HandleVisibility','off');
-            plot(ax,max(q([1,3]),floorvalue),[k,k],'-','Color',style.color,'LineWidth',3);
-            plot(ax,max(q(2),floorvalue),k,'ko','MarkerSize',4,'MarkerFaceColor','w');
-        end
-    end
-    set(ax,'XScale','log','YDir','reverse','YTick',1:numel(methods), ...
-        'YTickLabel',methods,'TickLabelInterpreter','none','FontSize',9);
-    ylim(ax,[0.5,numel(methods)+0.5]); grid(ax,'on'); xlabel(ax,labels{panel});
-    title(ax,'Points: individual runs; bar: IQR; circle: median');
-end
-title(layout,[base,': ',case_label,'; endpoint distributions'],'Interpreter','none');
-exportgraphics(fig,fullfile(outdir,[key,'_endpoint_distributions.pdf']),'ContentType','vector');
-end
-
-function style=method_style(id)
-spec=r4a_method_spec(id);
-if spec.is_halpern
-    style=r4_method_style(spec.halpern_method);
-else
-    style=r4_method_style(spec.id);
-end
-end
-
-function style=mixed_method_style(id,style)
-% Keep native controls distinct; encode engine and Halpern family jointly
-% when several engines share the same coefficient/projection configuration.
-spec=r4a_method_spec(id);
-if ~spec.is_halpern, return; end
-engines={'AHALS','GN','L-BFGS-B'}; families={'HC','HA','HFA','HFB'};
-base=find(strcmp(spec.base_method,engines));
-family=find(strcmp(spec.stepmethod,families));
-palette=0.75*hsv(12); color=palette((base-1)*4+family,:);
-if strcmp(spec.modification,'E'), color=0.72*color; end
-if strcmp(spec.modification,'R'), color=0.65*color+0.35; end
-style.color=color;
 end

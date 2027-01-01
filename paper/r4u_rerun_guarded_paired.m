@@ -1,7 +1,7 @@
 function [outdir,plan] = r4u_rerun_guarded_paired(old_dir,new_dir,opts)
 %R4U_RERUN_GUARDED_PAIRED Rerun ONLY Halpern-AHALS variants with safeguard.
 %   [outdir,plan] = r4u_rerun_guarded_paired(old_dir,new_dir,opts)
-% Place at repository root. old_dir: completed unchecked r4a_run_class1
+% Place at repository root. old_dir: completed unchecked r4u_run_class1
 % study. new_dir: separate output path. No baseline is recomputed or copied.
 % opts.action = 'plan' | 'new' | 'resume' (default 'plan')
 % opts.methods = {} (all saved AHALS-Halpern variants), or selected exact IDs
@@ -32,7 +32,7 @@ cfg=old.cfg;
 assert(all(isfield(cfg,{'cases','methods','datasets','starts','seed','xi', ...
     'max_iters','max_time','stop_tolerance','kkt_target','stopping_rule', ...
     'inner_iters','inner_tolerance','normalize_data','halpern_safeguard'})), ...
-    'This script requires the manifest format of run_experiments / r4a_run_class1.');
+    'This script requires the manifest format of run_experiments / r4u_run_class1.');
 assert(isscalar(cfg.cases)&&cfg.cases.id==1&&numel(cfg.cases.dims)==3, ...
     'Select a single synthetic Class-1-style case folder, not a multi-case study root.');
 assert(~cfg.halpern_safeguard,'The comparison source must be the original unchecked study.');

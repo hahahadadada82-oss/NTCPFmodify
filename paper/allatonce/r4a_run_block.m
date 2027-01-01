@@ -2,8 +2,8 @@ function result = r4a_run_block(problem,U0,opts,spec)
 %R4A_RUN_BLOCK Unified result identity around the unchanged block adapter.
 % AHALS-H applies H after each factor block, as in the existing manuscript.
 % GN/L-BFGS-B-H remain whole-variable updates in their separate adapters.
-% This wrapper forwards method-specific options and labels saved metadata.
-% Local line search is enabled only for AHALS-H when explicitly selected.
+% This wrapper changes metadata only; BCD_blkUpdt/HalpernBCD/herBCD and
+% their timed computations, stopping tests and reference scans are intact.
 if ~any(strcmp(spec.base_method,{'AHALS','HER'}))
     error('R4U:BlockBase','Use AHALS or HER in the block adapter.');
 end
@@ -31,8 +31,6 @@ native_mode=result.acceptance_mode;
 guarded=result.halpern_safeguard;
 reference='none'; mode='always';
 if guarded, reference='exact_column_scan'; mode='periodic_window'; end
-local=result.halpern_local_linesearch;
-if local, mode='local_linesearch'; end
 result.legacy_method=legacy_id;
 result.native_acceptance_mode=native_mode;
 result.method=spec.id; result.method_spec=spec;
@@ -51,14 +49,6 @@ if guarded
     result.details.reference_policy=[ ...
         'Preserve the original cyclic exact-column reference sweep at checkpoints. ', ...
         'No whole-variable projected-gradient certificate is substituted.'];
-elseif local && strcmp(result.local_linesearch_mode,'descent_budget')
-    result.details.reference_policy=sprintf([ ...
-        'Per-block largest feasible segment step preserving theta=%.8g of the AHALS base descent; ', ...
-        'reuse current P,Q, no periodic scan.'],result.local_linesearch_decrease_fraction);
-elseif local
-    result.details.reference_policy=[ ...
-        'Per-block analytic minimization on the feasible segment W+alpha*(V-W); ', ...
-        'W is the AHALS basic update from the current accepted factors. No periodic scan.'];
 elseif strcmp(spec.base_method,'HER')
     result.details.reference_policy='Preserve the native HER restart using its regularized objective.';
 end
@@ -66,15 +56,6 @@ end
 % The normalized top-level labels let one analyzer combine both architectures.
 result.work.halpern_calls=field_or(result.details,'coefficient_calls',0);
 result.work.coefficient_fallbacks=field_or(result.details,'coefficient_fallbacks',0);
-if local
-    % Counts include the timed local calls (not just the outer KKT records).
-    for name={'local_linesearch_calls','local_linesearch_alpha0','local_linesearch_partial', ...
-            'local_linesearch_full','local_linesearch_no_direction', ...
-            'local_linesearch_numerical_fallbacks','local_linesearch_time'}
-        field=name{1};
-        result.work.(field)=field_or(result.details,field,NaN);
-    end
-end
 result.work.window_checks=0; result.work.window_rejections=0;
 if guarded
     result.work.window_checks=field_or(result.details,'num_checks',0);

@@ -14,12 +14,6 @@ assert(isscalar(safeguard) && (islogical(safeguard) || ...
     (isnumeric(safeguard) && isreal(safeguard) && any(safeguard==[0,1]))), ...
     'R4:SafeguardFlag','halpern_safeguard must be scalar true or false.');
 safeguard=logical(safeguard) && spec.is_halpern;
-local=opts.halpern_local_linesearch && spec.is_halpern;
-assert(~(local && safeguard),'R4:LocalLinesearchConflict','Local and periodic acceptance are mutually exclusive.');
-if local
-    validateattributes(problem.xi,{'numeric'},{'real','finite','scalar','positive'}, ...
-        mfilename,'xi (local line-search ridge)');
-end
 capture=opts.store_trace_factors;
 opt.U=U0{1}; opt.V=U0{2}; opt.W=U0{3};
 opt.xi=problem.xi; opt.itermax=opts.max_iters;
@@ -27,9 +21,6 @@ opt.inneritermax=opts.inner_iters; opt.inner_tolerance=opts.inner_tolerance;
 opt.epsilon=opts.stop_tolerance; opt.isStore=double(capture);
 opt.check_interval=opts.check_interval; opt.trace_objective=opts.trace_objective;
 opt.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
-opt.halpern_local_linesearch=local; % mask off for both AHALS and HER baseline calls
-opt.local_linesearch_mode=opts.local_linesearch_mode;
-opt.local_linesearch_decrease_fraction=opts.local_linesearch_decrease_fraction;
 opt.modify=spec.modification; opt.projchoose='BF';
 if spec.is_halpern, opt.projchoose=spec.history; end
 core_offset=toc(run_clock);
@@ -44,21 +35,12 @@ elseif strcmp(spec.family,'AHALS')
 else
     opt.stepmethod=spec.family; acceptance_mode='halpern_unchecked';
     if safeguard, acceptance_mode='halpern_periodic_safeguard'; end
-    if local, acceptance_mode='local_linesearch'; end
     [~,A,B,C,out]=HalpernBCD(problem.Y,problem.rank,double(safeguard),opt);
 end
 result.factors={A,B,C}; result.method=spec.id; result.method_family=spec.family;
 result.method_history=spec.history; result.method_modification=spec.modification;
 result.gamma_rule=spec.gamma_rule; result.method_canonical_id=spec.canonical_id;
 result.method_spec=spec; result.halpern_safeguard=safeguard;
-result.halpern_local_linesearch=local;
-result.local_linesearch_mode='none'; result.local_linesearch_decrease_fraction=NaN;
-if local
-    result.local_linesearch_mode=opts.local_linesearch_mode;
-    if strcmp(opts.local_linesearch_mode,'descent_budget')
-        result.local_linesearch_decrease_fraction=opts.local_linesearch_decrease_fraction;
-    end
-end
 result.acceptance_mode=acceptance_mode;
 result.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 result.inner_solver='ridge_ahals_norm_update_v1';
@@ -106,9 +88,6 @@ out.method_family=spec.family; out.method_history=spec.history;
 out.method_modification=spec.modification; out.modification=spec.modification;
 out.gamma_rule=spec.gamma_rule; out.method_canonical_id=spec.canonical_id;
 out.halpern_safeguard=safeguard; out.acceptance_mode=acceptance_mode;
-out.halpern_local_linesearch=local;
-out.local_linesearch_mode=result.local_linesearch_mode;
-out.local_linesearch_decrease_fraction=result.local_linesearch_decrease_fraction;
 out.safeguard_decrease_fraction=opts.safeguard_decrease_fraction;
 out.trace_storage=struct('enabled',capture,'overhead_in_runtime',true, ...
     'policy','All actual outer points; final duplicate is the returned state.');

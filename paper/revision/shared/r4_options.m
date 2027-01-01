@@ -7,42 +7,10 @@ end
 defaults = struct('max_iters',5000,'max_time',60,'gtol',1e-8, ...
     'ftol',1e-14,'xtol',1e-10,'trace',true,'lbfgs_memory',10, ...
     'cg_max_iters',15,'cg_tol',1e-6,'store_trace_factors',false, ...
-    'stop_tolerance',1e-6,'safeguard_decrease_fraction',0.1, ...
-    'halpern_local_linesearch',false,'local_linesearch_mode','minimum', ...
-    'local_linesearch_decrease_fraction',0.5);
+    'stop_tolerance',1e-6,'safeguard_decrease_fraction',0.1);
 names = fieldnames(defaults);
 for k = 1:numel(names)
     if ~isfield(opts,names{k}), opts.(names{k}) = defaults.(names{k}); end
-end
-% Independent local quadratic-segment acceptance; never combine it with
-% periodic rollback. Keep the old/default unchecked paths unchanged.
-value=opts.halpern_local_linesearch;
-if ~(isscalar(value) && (islogical(value) || ...
-        (isnumeric(value) && isreal(value) && isfinite(value) && any(value==[0,1]))))
-    error('R4:LocalLinesearchFlag','halpern_local_linesearch must be scalar true or false.');
-end
-opts.halpern_local_linesearch=logical(value);
-value=opts.local_linesearch_mode;
-if ~((ischar(value) && isrow(value)) || (isstring(value) && isscalar(value)))
-    error('R4:LocalLinesearchMode','local_linesearch_mode must be minimum or descent_budget.');
-end
-opts.local_linesearch_mode=lower(strtrim(char(value)));
-if ~any(strcmp(opts.local_linesearch_mode,{'minimum','descent_budget'}))
-    error('R4:LocalLinesearchMode','local_linesearch_mode must be minimum or descent_budget.');
-end
-theta=opts.local_linesearch_decrease_fraction;
-if ~(isnumeric(theta) && isreal(theta) && isscalar(theta) && ...
-        isfinite(theta) && theta>0 && theta<=1)
-    error('R4:LocalLinesearchFraction','local_linesearch_decrease_fraction must lie in (0,1].');
-end
-opts.local_linesearch_decrease_fraction=double(theta);
-if opts.halpern_local_linesearch && isfield(opts,'halpern_safeguard')
-    value=opts.halpern_safeguard;
-    assert(isscalar(value) && (islogical(value) || ...
-        (isnumeric(value) && isreal(value) && isfinite(value) && any(value==[0,1]))), ...
-        'R4:SafeguardFlag','halpern_safeguard must be scalar true or false.');
-    assert(~logical(value),'R4:LocalLinesearchConflict', ...
-        'Choose local line search OR periodic safeguard, not both.');
 end
 theta=opts.safeguard_decrease_fraction;
 if ~(isnumeric(theta) && isreal(theta) && isscalar(theta) && isfinite(theta) && ...

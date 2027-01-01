@@ -1,5 +1,5 @@
 function [check_record,U_oldproj,V_oldproj,W_oldproj,out] = HalpernBCD(Y,r,check,opt)
-% Halpern/ridge-HALS with optional periodic or local analytic protection.
+% Halpern/ridge-HALS with optional periodic acceptance protection.
 % EVERY actual outer point is monitored by the same full KKT residual.
 % check_interval controls only acceptance checks; KKT stopping may return a
 % non-checkpoint point. No checkpoint-subsequence theorem is asserted for
@@ -12,32 +12,6 @@ end
 clock_start=tic;
 [U,V,W,timemax,itermax,inneritermax,stepmethod,modify,history, ...
     epsilon,isStore,Ustore,Vstore,Wstore,xi,settings]=ini(opt,r);
-% The local guard uses the base point and the already formed block
-% quadratic (not a whole-window reference). It is a separate mode.
-local_linesearch=false;
-if isfield(opt,'halpern_local_linesearch')
-    v=opt.halpern_local_linesearch;
-    if ~(isscalar(v) && (islogical(v) || (isnumeric(v) && isreal(v) && any(v==[0,1]))))
-        error('HalpernBCD:InvalidLocalLinesearch','halpern_local_linesearch must be true or false.');
-    end
-    local_linesearch=logical(v);
-end
-local_mode='minimum'; local_theta=0.5;
-if local_linesearch
-    if isfield(opt,'local_linesearch_mode'), local_mode=lower(char(opt.local_linesearch_mode)); end
-    assert(any(strcmp(local_mode,{'minimum','descent_budget'})), ...
-        'HalpernBCD:LocalMode','local_linesearch_mode must be minimum or descent_budget.');
-    if isfield(opt,'local_linesearch_decrease_fraction'), local_theta=opt.local_linesearch_decrease_fraction; end
-    validateattributes(local_theta,{'numeric'},{'scalar','real','finite','>',0,'<=',1}, ...
-        mfilename,'local_linesearch_decrease_fraction');
-    if check~=0
-        error('HalpernBCD:ConflictingSafeguards','Choose either local line search or periodic protection.');
-    elseif strcmp(stepmethod,'BASE')
-        error('HalpernBCD:LocalLinesearchBase','The local guard applies only to Halpern methods.');
-    elseif xi<=0
-        error('HalpernBCD:LocalLinesearchRidge','Local line-search convergence requires xi>0.');
-    end
-end
 X={U,V,W}; anchor=X; previous_operator=X;
 if any([size(U,1),size(V,1),size(W,1)]~=[size(Y,1),size(Y,2),size(Y,3)])
     error('HalpernBCD:TensorDimensions','Factor rows must match tensor dimensions.');
@@ -77,12 +51,6 @@ base_block_calls=0;
 extra_mttkrp=0; reused_mttkrp=0; reference_reused_mttkrp=0;
 num_checks=0; reference_failures=0; reference_time=0; safeguard_time=0;
 coefficient_time=0; diagnostic_local_time=0; diagnostic_objective_failures=0;
-local_linesearch_time=0; local_linesearch_attempts=0; local_linesearch_calls=0;
-local_linesearch_alpha0=0; local_linesearch_partial=0; local_linesearch_full=0;
-local_linesearch_no_direction=0; local_linesearch_numerical_fallbacks=0;
-local_linesearch_reason_counts=struct(); local_linesearch_fallback_reasons=struct();
-local_linesearch_last_iteration=0; local_alpha_trace=[];
-if local_linesearch, local_alpha_trace=NaN(itermax,3); end
 last_completed=0; since_checkpoint=0; status='iteration_limit';
 failure_message=''; counts_complete=true; failed_check=struct();
 
@@ -108,8 +76,7 @@ for i=1:itermax
             % Ridge-consistent AHALS uses the configured relative norm-change
             % tolerance. Legacy five-input kernel calls still default to 0.1.
             % It does not return inner sweep counts; do not fabricate them.
-            block_input=candidate{block}; % current Gauss-Seidel block before AHALS
-            base=BCD_blkUpdt(xi,block_input,Q,P,inneritermax,settings.inner_tolerance);
+            base=BCD_blkUpdt(xi,candidate{block},Q,P,inneritermax,settings.inner_tolerance);
             base_block_calls=base_block_calls+1;
             base_inner_sweeps=NaN; base_column_updates=NaN;
             coeff_clock=tic;
@@ -138,36 +105,6 @@ for i=1:itermax
                 fallback_reasons.(reason)=fallback_reasons.(reason)+1;
             end
             outside_count=outside_count+double(coefficient.outside_unit_interval);
-            if local_linesearch
-                % P,Q are from the CURRENT Gauss-Seidel candidate with
-                % other factors frozen; base is the feasible ridge-HALS
-                % output from this block. No stale quadratic, reference
-                % sweep, or additional tensor contraction is used.
-                local_clock=tic;
-                local_linesearch_attempts=local_linesearch_attempts+1;
-                if strcmp(local_mode,'descent_budget')
-                    [accelerated,alpha,local_info]= ...
-                        ntcpf_local_halpern_budget(block_input,base,accelerated,Q,P,xi,local_theta);
-                else
-                    [accelerated,alpha,local_info]= ...
-                        ntcpf_local_halpern_linesearch(base,accelerated,Q,P,xi);
-                end
-                local_linesearch_calls=local_linesearch_calls+1;
-                local_alpha_trace(i,block)=alpha; local_linesearch_last_iteration=i;
-                local_linesearch_alpha0=local_linesearch_alpha0+double(alpha==0);
-                local_linesearch_partial=local_linesearch_partial+double(alpha>0 && alpha<1);
-                local_linesearch_full=local_linesearch_full+double(alpha==1);
-                local_linesearch_no_direction=local_linesearch_no_direction+double(local_info.no_direction);
-                local_linesearch_numerical_fallbacks=local_linesearch_numerical_fallbacks+double(local_info.numerical_fallback);
-                reason=local_info.reason;
-                if ~isfield(local_linesearch_reason_counts,reason), local_linesearch_reason_counts.(reason)=0; end
-                local_linesearch_reason_counts.(reason)=local_linesearch_reason_counts.(reason)+1;
-                if local_info.numerical_fallback
-                    if ~isfield(local_linesearch_fallback_reasons,reason), local_linesearch_fallback_reasons.(reason)=0; end
-                    local_linesearch_fallback_reasons.(reason)=local_linesearch_fallback_reasons.(reason)+1;
-                end
-                local_linesearch_time=local_linesearch_time+toc(local_clock);
-            end
             if settings.diagnostic_local
                 diagnostic_clock=tic;
                 local_decrease(i,block)=block_value(base,P,Q,xi)-block_value(accelerated,P,Q,xi);
@@ -375,37 +312,9 @@ out.reference_history=settings.reference_history;
 out.reference_map='one cyclic ridge-HALS column sweep per factor';
 % Matching the ridge objective is an implementation fact. This runtime
 % flag does not certify all assumptions of a manuscript convergence theorem.
-out.halpern_local_linesearch=local_linesearch;
-out.local_linesearch_mode='none'; out.local_linesearch_decrease_fraction=NaN;
-if local_linesearch
-    out.local_linesearch_mode=local_mode;
-    if strcmp(local_mode,'descent_budget'), out.local_linesearch_decrease_fraction=local_theta; end
-end
-out.local_linesearch_time=local_linesearch_time;
-out.local_linesearch_attempts=local_linesearch_attempts;
-out.local_linesearch_calls=local_linesearch_calls;
-out.local_linesearch_alpha0=local_linesearch_alpha0;
-out.local_linesearch_partial=local_linesearch_partial;
-out.local_linesearch_full=local_linesearch_full;
-out.local_linesearch_no_direction=local_linesearch_no_direction;
-out.local_linesearch_numerical_fallbacks=local_linesearch_numerical_fallbacks;
-out.local_linesearch_reason_counts=local_linesearch_reason_counts;
-out.local_linesearch_fallback_reasons=local_linesearch_fallback_reasons;
-if local_linesearch
-    out.local_linesearch_alpha_trace=local_alpha_trace(1:local_linesearch_last_iteration,:);
-end
 out.positive_ridge_theory_eligible=false;
 out.theory_scope=['Coordinate updates minimize the ridge subproblem; whole-factor solves are inexact. ', ...
     'No automatic theorem certification; stopping uses the common regularized KKT residual.'];
-if local_linesearch && strcmp(local_mode,'descent_budget')
-    out.theory_scope=['Descent-budget local protection: retain a fixed positive fraction of the base block descent in exact arithmetic. ', ...
-        'No automatic theorem certification; floating-point fallback and finite stopping do not certify convergence.'];
-elseif local_linesearch
-    out.theory_scope=['Local analytic segment minimization from the base ridge-HALS block update. ', ...
-        'In exact arithmetic with xi>0, complete cyclic HALS sweeps and uniformly bounded inner work, ', ...
-        'cluster points of an infinite uninterrupted sequence are stationary. ', ...
-        'Floating-point fallback and finite stopping are not a theorem certificate.'];
-end
 out.diagnostic_local=settings.diagnostic_local; out.diagnostic_local_time=diagnostic_local_time;
 if settings.diagnostic_local, out.local_extra_decrease=local_decrease(1:last_completed,:); end
 if isStore
