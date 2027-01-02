@@ -4,7 +4,7 @@ This directory contains the MATLAB implementation for third-order nonnegative CP
 
 ## First run
 
-Start MATLAB in this directory. In a checkout of NTCPFmodify, first run `cd paper`. Use `RunMeFirst` to add the project paths.
+Run these commands from the `paper/` directory. If MATLAB starts at the repository root, use `cd paper` first.
 
 ~~~matlab
 RunMeFirst
@@ -30,7 +30,7 @@ Use [run_experiments.m](run_experiments.m) from this directory. The [presets](ru
 ~~~matlab
 RunMeFirst
 check_paper_presets
-opts = struct('results_root','D:/NTCPF/fresh');
+opts = struct('results_root',fullfile(pwd,'allatonce','results'));
 p = run_experiments('screen','plan',opts);
 p.output_dirs
 % Run only when you intend to start a fresh experiment
@@ -58,7 +58,7 @@ Both rank-25 studies use inner tolerance 0.1. The rank-five inner sweeps run 0.3
 
 The safeguard presets reuse existing unchecked results as controls and run only the checked variants. The original rank-25 C04 gap target depends on its five methods. Compare the separate BF run by paired endpoint objectives, leaving the original timing target unchanged. [paper_paired_summary.m](paper_paired_summary.m) compares methods within a batch using common starts and joint KKT hits for timing ratios.
 
-The default output root is `allatonce/results/`. The screen lives under `studies/paper_revision_6classes_seed1_t600_noise3_3/01_screen/`. Follow-ups use `paper_supplements/`. Set `opts.screen_root` to the actual directory of rank-five classes, `opts.highcol_root` to the corresponding moderate-tolerance parent, or `opts.rank25_source` to one matching rank-25 class folder. A bank needs its manifest, instances and run records. A reference to an instance must still point to the original file. Use a fresh output root when importing compatible archived inputs.
+The default output root is `allatonce/results/`. The screen lives under `studies/paper_revision_6classes_seed1_t600_noise3_3/01_screen/`. Follow-ups use `paper_supplements/`. Set `opts.screen_root` to the actual directory of rank-five classes, `opts.highcol_root` to the corresponding moderate-tolerance parent, or `opts.rank25_source` to one matching rank-25 class folder. A bank needs its manifest, instances and run records. A reference to an instance must still point to the original file. When reusing compatible local inputs, choose a separate output root for new runs.
 
 ## Safeguard and stopping
 
@@ -70,18 +70,22 @@ A failed check selects the reference. The KKT criterion is evaluated at each act
 
 ## Figures 5 to 8
 
-[plot_paper_figures.m](plot_paper_figures.m) reads saved inputs and exports to `results_figures/` by default. The third argument sets a different output directory. The following commands call no solver or training routine.
+[plot_paper_figures.m](plot_paper_figures.m) reads local experiment results. The repository does not include precomputed results. The demo and `plan` commands do not produce the files needed for these figures.
+
+Run the relevant study first or use compatible results you already have. Figures 5 and 6 use the [synthetic screen](#synthetic-experiments). Figure 7 uses the [Enron study](#enron). Figure 8 requires both the [MNIST factorization and classification](#mnist-classification-and-figure-8).
+
+From `paper/`, run only the commands for the studies you have completed. The plotting commands do not call a solver or train a classifier.
 
 ~~~matlab
 RunMeFirst
-archive = 'D:/NTCPF/results';
-plot_paper_figures('profiles',archive)    % Fig. 5
-plot_paper_figures('endpoints',archive)   % Fig. 6
-plot_paper_figures('enron',archive)       % Fig. 7
-plot_paper_figures('mnist',archive)       % Fig. 8
+resultsDir = fullfile(pwd,'allatonce','results');
+plot_paper_figures('profiles',resultsDir)    % Fig. 5
+plot_paper_figures('endpoints',resultsDir)   % Fig. 6
+plot_paper_figures('enron',resultsDir)       % Fig. 7
+plot_paper_figures('mnist',resultsDir)       % Fig. 8
 ~~~
 
-If two studies match, specify the required study directory. If only some records are available, run the corresponding commands individually.
+If you used a custom output path, set `resultsDir` to the directory containing the corresponding study. If several studies match, narrow the path to one study. By default, plots are written to `results_figures/` in the current directory. Pass a third argument to choose a different output directory.
 
 | Figure | Required saved input |
 | --- | --- |
@@ -90,13 +94,13 @@ If two studies match, specify the required study directory. If only some records
 | [7](plot_enron_best_fit_inset.m) | Enron `rank_05` with manifest and runs, or `enron_fit_curves.mat` containing all eight displayed methods. Select the best terminal run over ten starts before restricting the displayed interval to 10 seconds. The inset uses the same runs. PDF, EPS and FIG are saved. |
 | [8](plot_mnist_paper.m) | MNIST `rank_20` with manifest, runs and classification records. Classification requires the Statistics and Machine Learning Toolbox. |
 
-To plot an existing Enron report directly, call `plot_enron_best_fit_inset('D:/NTCPF/enron_fit_curves.mat')`. The second and third arguments of the figure dispatcher are directories. See the [archive guide](../README.md#saved-results) for split downloads.
+If you already have an eight-method Enron report, pass its file path directly to `plot_enron_best_fit_inset`, for example `plot_enron_best_fit_inset('D:/NTCPF/enron_fit_curves.mat')`.
 
 ## Enron
 
-[run_real_paper10.m](run_real_paper10.m) sets rank five, ten starts, KKT tolerance 1e-6 and inner tolerance 0.1. Edit `settings.action` and rerun the script for each step. For exact replay, set `settings.prepared_file` to the original prepared MAT file with the double tensor `Y` and its provenance in `metadata`. Use `'plan'` and then `'new'` to start a fresh study. `'collinearity'` reports input diagnostics.
+[run_real_paper10.m](run_real_paper10.m) sets rank five, ten starts, KKT tolerance 1e-6 and inner tolerance 0.1. Edit `settings.action` and rerun the script for each step. For exact replay, set `settings.prepared_file` to the original prepared MAT file with the double tensor `Y` and its provenance in `metadata`. The `'collinearity'` action reports input diagnostics.
 
-For a new reconstruction, set `settings.csv_file` to the full local Enron email CSV and select `'prepare'`. The [Python 3 script](r4u_enron_rebuild.py) uses the standard library to construct a 200 × 200 × 196 tensor. A fresh reconstruction can differ from the archived tensor. The plotting workflow only needs the saved runs or report.
+To prepare the tensor from scratch, set `settings.csv_file` to the full path of your local `emails.csv` from the [Enron email dataset](https://www.kaggle.com/datasets/wcukierski/enron-email-dataset) and select `'prepare'`. The [Python 3 script](r4u_enron_rebuild.py) uses the standard library to construct a 200 × 200 × 196 tensor. A fresh reconstruction can differ from the original study tensor. Once a prepared tensor is available, run `'plan'` and then `'new'` to generate the records for Fig. 7.
 
 ## MNIST classification and Figure 8
 

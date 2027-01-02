@@ -35,7 +35,7 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Published separately as release assets
+# Local experiment archives and split volumes
 *.zip
 *.zip.*
 results.sha256
